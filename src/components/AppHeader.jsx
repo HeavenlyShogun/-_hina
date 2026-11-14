@@ -1,7 +1,8 @@
 import React, { memo, useMemo } from 'react';
-import { Keyboard, Music2, Play, Square } from 'lucide-react';
+import { Download, Keyboard, Music2, Play, Square } from 'lucide-react';
 import { APP_NAME, APP_SUBTITLE, APP_TAGLINE, DEFAULT_SCORE_NAME } from '../config/branding';
 import { usePlayback } from '../contexts/PlaybackContext';
+import usePWAInstall from '../hooks/usePWAInstall';
 
 const AppHeader = memo(({
   playHotkey,
@@ -19,6 +20,7 @@ const AppHeader = memo(({
   busyMessage = '',
 }) => {
   const { isPlaying, onTogglePlay } = usePlayback();
+  const { isInstallable, promptInstall } = usePWAInstall();
 
   const scoreOptions = useMemo(() => {
     if (scoreGroups.length > 0) {
@@ -47,21 +49,33 @@ const AppHeader = memo(({
 
       <div className="relative grid gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
         <div className="rounded-[28px] border border-sky-200/15 bg-slate-950/35 p-5">
-          <div className="flex items-center gap-4">
-            <div className="rounded-[1.35rem] border border-sky-300/30 bg-sky-400/10 p-3 shadow-[0_0_28px_rgba(56,189,248,0.18)] sm:p-3.5">
-              <Music2 className="text-sky-200" size={28} />
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div className="rounded-[1.35rem] border border-sky-300/30 bg-sky-400/10 p-3 shadow-[0_0_28px_rgba(56,189,248,0.18)] sm:p-3.5">
+                <Music2 className="text-sky-200" size={28} />
+              </div>
+              <div>
+                <h1 className="text-[1.75rem] font-black tracking-tight text-white sm:text-3xl">
+                  {APP_NAME}
+                </h1>
+                <p className="mt-1 font-sans text-[10px] uppercase tracking-[0.38em] text-sky-100/60">
+                  {APP_TAGLINE}
+                </p>
+                <p className="mt-2 text-xs text-sky-100/55">
+                  {APP_SUBTITLE}
+                </p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-[1.75rem] font-black tracking-tight text-white sm:text-3xl">
-                {APP_NAME}
-              </h1>
-              <p className="mt-1 font-sans text-[10px] uppercase tracking-[0.38em] text-sky-100/60">
-                {APP_TAGLINE}
-              </p>
-              <p className="mt-2 text-xs text-sky-100/55">
-                {APP_SUBTITLE}
-              </p>
-            </div>
+            {isInstallable ? (
+              <button
+                type="button"
+                onClick={promptInstall}
+                className="inline-flex items-center gap-2 rounded-full border border-cyan-300/40 bg-cyan-400/15 px-3.5 py-2 text-[11px] font-black tracking-[0.14em] text-cyan-100 transition hover:bg-cyan-400/25"
+              >
+                <Download size={14} />
+                安裝桌面應用程式
+              </button>
+            ) : null}
           </div>
 
           <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto]">

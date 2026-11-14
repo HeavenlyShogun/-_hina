@@ -11,60 +11,57 @@
 * **新 MIDI 匯入**：`midiToSlim.js` 以 `midi-file` 解析原始軌道與事件順序，輸出 Slim V3.2；MusicXML / MXL 也轉成 Slim payload。
 * **舊資料相容**：既有 V2/V3 曲譜仍可讀取，並經 `score.js` 正規化為 canonical runtime events。
 * **Slim 往返**：`scoreToMidi.js` 以原始 `sourceTrackIndex` 合併軌道，保留同 tick 的 program change / note 順序；不含新 metadata 的舊 Slim 繼續走 legacy 匯出路徑。
-* **Slim 軌道契約**：前五欄維持 `[name, channel, instrumentName, programNumber, instrumentFamily]`，後續欄位為 `sourceTrackIndex`、`programChanges`；音符資料保留原始 note-on/off order。
-* **播放生命週期**：播放控制器管理自己的 scheduler timer 與 animation frame；音訊引擎負責釋放活動音符。譜面預覽與高頻 playhead 更新分開訂閱。
-* **Firebase 安全**：私人曲譜由 Firestore/Storage 擁有者規則保護；大曲譜可保存為 Storage `score.json`。公開摘要複製次數以每位使用者唯一 ledger 限制一次。
+* **Slim 軌道契約**：前五欄維持 `[name, channel, instrumentName, programNumber, instrumentFamily]`，後續欄位為 `sourceTrackIndex`、`programChanges`；音符資料保留原始 note-on/off order；真正空白軌道（無音符且無 Program Change）保留 `programNumber = null` 與 `programChanges = []`，不注入偽造的 Program Change。
+* **正式資料契約 (`src/utils/scoreSchema.js`)**：定義 Slim V3.2 (`3.2-ultra-slim`)、編輯器格式 (`2.0`) 與執行期事件 (`1.0-canonical-events`) 的欄位規格、驗證器與舊版升級轉換規則（詳見 `docs/score-schema-and-migration.md`）。
+* **播放生命週期與排程配置**：播放控制器採用預設低延遲排程 Profile（`lookaheadIntervalMs: 40ms`、`scheduleAheadSec: 0.18s`、`playStartDelaySec: 0.06s`），並提供 `conservative` Profile（`25ms / 0.12s / 0.30s`）供 A/B 比較測試。
+* **Firebase 交易與資料安全**：
+  * **版本化不可變 Storage 路徑**：超過 500 KB 的大型曲譜分流保存為 `artifacts/{appId}/users/{uid}/scores/{scoreId}/score-{versionToken}.json`；若 Firestore `writeBatch` 失敗，僅回滾新上傳的版本物件，絕不刪除既有有效譜面檔案；Firestore 提交成功後才清理舊版本物件。
+  * **首次公開與更新時間戳**：私人譜面首次發布為公開譜面時，私人紀錄保留原始 `createdAt`，新建公開文件則寫入當下 `serverTimestamp()` 以符合 `firestore.rules` 驗證。
+  * **帳號綁定與遷移紀錄 (`migrations/{migrationId}`)**：支援匿名帳號無縫綁定 Google 帳號（保留原 UID）；若 Google 帳號已存在則建立包含 `pending / in_progress / completed / failed` 狀態的遷移帳本，並同步轉移公開譜面所有權。若讀取匿名曲庫失敗則立即中止切換以防止資料遺失。
+  * **安全帳號刪除順序**：先驗證近期登入狀態（必要時透過 `reauthenticateWithPopup` 重新驗證）並確認完整取得待刪曲庫清單後，才執行分批雲端清除與刪除 Auth 帳號。
 
-## 目錄與工作區結構
+## 目錄與文件索引
 
-除了網頁原始碼（`src/`），專案包含兩個重要的獨立工作區：
-
-### 1. `風物之琴譜/`（樂譜素材工作區）
-
-用於歸檔與整理系統支援的樂譜檔案。
-
-* `縮小版可匯入譜面/slim-json/`：網站可直接讀取的高效壓縮 JSON / Slim JSON。
-* `縮小版可匯入譜面/midi/`：轉檔來源 MIDI。需透過轉換區或 `scores:slim:midi` 產出 JSON 後再由系統讀取。
-* `待整理/`：尚未符合目前譜面格式，或保留中的原始備份檔案。
-* `工具與參考/`：外掛程式、腳本捷徑、參考圖片等非譜面檔案。
-
-### 2. `外接硬體資訊/`（實體演奏控制器工作區）
-
-專案不僅是網頁播放器，也包含硬體介接計畫。此資料夾保存硬體製作、接線圖、韌體與實機測試紀錄。
-
-* 網站有 MIDI 輸入 hook；Hina Lyre 對外硬體輸出整合與實機驗證仍在規劃中。
-* 第一代控制器（如 Hina Lyre）的 USB MIDI 介接契約與軟體待辦事項，請見 `外接硬體資訊/硬體計畫資訊.md`。
+* **開發者與系統架構**：本文件 (`README.md`)、`專案記憶/01_目前系統總覽.md`
+* **正式資料規格與遷移手冊**：`docs/score-schema-and-migration.md`
+* **雲端儲存正式環境設定**：`docs/firebase-storage-production.md`
+* **樂譜素材工作區 (`風物之琴譜/`)**：
+  * `縮小版可匯入譜面/slim-json/`：網站可直接讀取的高效壓縮 Slim JSON。
+  * `縮小版可匯入譜面/midi/`：轉檔來源 MIDI。
+* **外接硬體工作區 (`外接硬體資訊/`)**：支援 Web MIDI API 外接鍵盤即時輸入 (`src/utils/midiInputHandler.js`)；Hina Lyre 實體硬體規劃見 `外接硬體資訊/硬體計畫資訊.md`。
 
 ---
 
 ## 本機開發指南
 
-**啟動開發伺服器**
+**安裝與啟動開發伺服器**
 
 ```bash
-# 預設啟動 (localhost:5173)
+# 使用 package-lock.json 進行可重現安裝
+npm ci
+
+# 啟動開發伺服器
 npm run dev
 
-# 允許區網內其他裝置連線同步檢視 (0.0.0.0:5173)
+# 允許區網內其他裝置連線同步檢視
 npm run dev:host
-
 ```
-
-**開發環境設定備註：**
-
-* 支援 Vite HMR (即時熱更新)，React 程式碼修改後會自動刷新。
-* 若在某些磁碟同步或虛擬環境下無法偵測檔案變更，請在 `.env` 中設定 `VITE_USE_POLLING=true`。
-* 專案內已處理 SPA 重新整理問題（包含 `index.html` 與 `public/404.html` 重導向機制）。
 
 ### 環境變數 (`.env`)
 
-請複製 `.env.example` 建立 `.env` 檔案並填入對應數值：
+請複製 `.env.example` 建立 `.env` 檔案並填入對應數值（切勿將 `.env` 或 `.env.local` 納入 Git 版本控制）：
 
 | 變數名稱 | 說明 |
 | --- | --- |
 | `VITE_APP_ID` | 應用程式 ID，預設為 `universe-rhythm-recorder` |
-| `VITE_FIREBASE_CONFIG` | Firebase 專案設定 (JSON 格式字串) |
-| `VITE_INITIAL_AUTH_TOKEN` | 初始驗證 Token (視環境需求設定) |
+| `VITE_FIREBASE_CONFIG` | Firebase 專案設定 (JSON 格式字串，亦可改用下方獨立欄位) |
+| `VITE_FIREBASE_API_KEY` | Firebase Web API Key（當未設定 `VITE_FIREBASE_CONFIG` 時使用） |
+| `VITE_FIREBASE_AUTH_DOMAIN` | Firebase Auth 網域 |
+| `VITE_FIREBASE_PROJECT_ID` | Firebase Project ID |
+| `VITE_FIREBASE_STORAGE_BUCKET` | Firebase Storage Bucket |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Firebase Messaging Sender ID |
+| `VITE_FIREBASE_APP_ID` | Firebase Web App ID |
+| `VITE_FIREBASE_APPCHECK_SITE_KEY` | (選填) Firebase App Check reCAPTCHA v3 Site Key |
 | `VITE_CUSTOM_DOMAIN` | 自訂網域 (設定後部署時會自動產生 CNAME) |
 | `VITE_DEV_HOST` | 開發環境 Host，預設為 `0.0.0.0` |
 | `VITE_DEV_PORT` | 開發環境 Port，預設為 `5173` |
@@ -72,57 +69,50 @@ npm run dev:host
 | `VITE_HMR_CLIENT_PORT` | 熱更新 Client Port 指定 |
 | `VITE_USE_POLLING` | 設為 `true` 開啟輪詢偵測檔案變更 (預設 `false`) |
 
+*註：舊版 `VITE_INITIAL_AUTH_TOKEN` 已停用並自前端設定移除，避免將固定長期憑證打包進公開前端資源。*
+
 ---
 
-## 測試與 CI
+## 測試與 CI 發布閘門
+
+CI (`ci.yml`) 與部署工作流程 (`deploy.yml`) 均將測試設為強制發布閘門 (Release Gate)：
 
 ```bash
+# 1. 執行單元測試（MIDI/Slim 往返、Schema 契約、MXL 防護、Firebase 批次與遷移、播放引擎穩定性、MIDI 輸入）
 npm run test:unit
-npm run build
-```
 
-Firebase 規則實測使用 Firestore 與 Storage Emulator，需安裝 Java 21：
-
-```bash
+# 2. 執行 Firebase Firestore & Storage Emulator 安全規則驗證（需安裝 Java 21）
 npx firebase emulators:exec --only firestore,storage --project demo-hina-ci "npm run test:rules:emulator"
-```
 
-本機若未安裝 Java，仍可執行 `npm run test:unit`；GitHub Actions 會設定 Temurin Java 21，於 push 至 `main`／`master` 或 pull request 時執行單元測試、規則 Emulator 測試及 build。Playwright E2E 測試另行執行：
+# 3. 驗證雙平台正式建置
+npm run build
+npm run build:pages
 
-```bash
+# 4. 執行 Playwright E2E Smoke Tests
 npx playwright install chromium
 npm run test:e2e
 ```
-
-專案資料流：`MIDI / MusicXML -> Slim JSON -> Runtime Events -> Tone.js Audio / Sheet UI`。Firebase 長曲譜可分流到 Storage；Hina Lyre 硬體與網站的輸出連接尚未完成實機驗證。
 
 ---
 
 ## 部署與網域設定
 
-本專案支援 GitHub Pages 與 Firebase Hosting 雙平台部署。GitHub remote 已連線，並透過 `.github/workflows/deploy.yml` 設定推送至 `main` 分支時自動部署。
+本專案支援 GitHub Pages 與 Firebase Hosting 雙平台部署。
 
 ### 部署指令
 
 ```bash
-npm run build:pages   # 建置 GitHub Pages 版本 (自動設定 base path 為 /-_hina/)
-npm run build:firebase # 建置 Firebase Hosting 版本 (自動設定 base path 為 /)
-npm run preview:pages # 本機預覽 GitHub Pages 建置結果
-
+npm run build:pages    # 建置 GitHub Pages 版本 (base path: /-_hina/)
+npm run build:firebase # 建置 Firebase Hosting 版本 (base path: /)
+npm run preview:pages  # 本機預覽 GitHub Pages 建置結果
 ```
 
-*備註：執行 `firebase deploy` 前，`firebase.json` 的 `predeploy` 掛鉤會自動執行 `npm run build:firebase`。*
+### GitHub Actions 設定
 
-### 自訂網域與 CI/CD 設定
+1. **Repository Variables**：
+   * `VITE_APP_ID`
+   * `VITE_FIREBASE_APPCHECK_SITE_KEY` (選填，啟用 reCAPTCHA v3 App Check)
+   * `VITE_CUSTOM_DOMAIN` (選填，設定自訂網域)
+2. **Repository Secrets**：
+   * `VITE_FIREBASE_CONFIG` (Firebase Web 設定 JSON)
 
-**1. 設定 GitHub Pages 自訂網域**
-
-1. 在 GitHub Repository 的 `Settings > Pages` 設定 Custom domain。
-2. 在 Repository Variables 新增 `VITE_CUSTOM_DOMAIN`。
-3. 重新部署後，Vite 建置流程會讀取該變數並自動輸出 `dist/CNAME` 檔案，確保網域設定不會跑版。
-
-**2. 啟用 Firebase 雲端同步 (GitHub Actions)**
-若部署版需要正確連線至 Firebase，請在 GitHub Repo Settings 中設定以下 Secrets 與 Variables：
-
-* **Repository Variables**: `VITE_APP_ID`, `VITE_CUSTOM_DOMAIN`
-* **Repository Secrets**: `VITE_FIREBASE_CONFIG`, `VITE_INITIAL_AUTH_TOKEN`

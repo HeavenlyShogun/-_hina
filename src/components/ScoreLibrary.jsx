@@ -79,11 +79,14 @@ const ScoreLibrary = memo(({
   onClearAll,
   onDeleteScore,
   onConnectCloud,
+  onLinkGoogleAccount,
+  onDeleteCloudAccount,
   cloudStatus,
   cloudError,
 }) => {
   const [activeTab, setActiveTab] = useState('mine');
   const visibleScores = activeTab === 'public' ? publicScores : savedScores;
+  const isAnonymousUser = Boolean(user?.isAnonymous);
   const handleTabKeyDown = (event) => {
     const tabs = ['mine', 'public'];
     const currentIndex = tabs.indexOf(activeTab);
@@ -158,6 +161,39 @@ const ScoreLibrary = memo(({
           <ListX size={15} />
         </button>
       </div>
+
+      {cloudStatus === 'ready' && user ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-xs">
+          <div className="flex items-center gap-2 text-white/75">
+            <span className={`inline-block h-2 w-2 rounded-full ${isAnonymousUser ? 'bg-amber-300' : 'bg-emerald-300'}`} />
+            <span>
+              {isAnonymousUser
+                ? '匿名雲端帳號（清除瀏覽器資料後無法跨裝置找回）'
+                : `已綁定帳號：${user.email || user.displayName || user.uid.slice(0, 8)}`}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {isAnonymousUser && onLinkGoogleAccount ? (
+              <button
+                type="button"
+                onClick={onLinkGoogleAccount}
+                className="rounded-xl border border-sky-300/30 bg-sky-500/15 px-3 py-1 text-[11px] font-bold text-sky-100 transition hover:bg-sky-500/25"
+              >
+                綁定 Google 帳號
+              </button>
+            ) : null}
+            {onDeleteCloudAccount ? (
+              <button
+                type="button"
+                onClick={onDeleteCloudAccount}
+                className="rounded-xl border border-rose-300/25 bg-rose-500/10 px-3 py-1 text-[11px] font-bold text-rose-200/85 transition hover:bg-rose-500/20"
+              >
+                刪除雲端資料與帳號
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       <div className="mb-4 grid grid-cols-2 gap-2 rounded-2xl border border-white/8 bg-black/25 p-1" role="tablist" aria-label="雲端曲庫分類" onKeyDown={handleTabKeyDown}>
         <button

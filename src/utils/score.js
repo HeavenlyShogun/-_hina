@@ -163,9 +163,18 @@ function soundfontNameFromMidiInstrument(instrumentName, programNumber) {
   return normalized || 'acoustic_grand_piano';
 }
 
+function isPercussionTrack(channel, instrument, instrumentFamily) {
+  const numericChannel = Number(channel);
+  if (numericChannel === 9 || numericChannel === 10) return true;
+  if (String(instrumentFamily || '').toLowerCase() === 'drums') return true;
+  if (/drum|percussion|standard kit/iu.test(String(instrument || ''))) return true;
+  return false;
+}
+
 function normalizeTrackMetadata(track, index = 0) {
   if (Array.isArray(track)) {
     const [name, channel, instrument, programNumber, instrumentFamily] = track;
+    const percussion = isPercussionTrack(channel, instrument, instrumentFamily);
     const soundfont = soundfontNameFromMidiInstrument(instrument, programNumber);
 
     return {
@@ -174,11 +183,13 @@ function normalizeTrackMetadata(track, index = 0) {
       channel: Number.isFinite(Number(channel)) ? Number(channel) : null,
       instrument: instrument ?? null,
       programNumber: Number.isInteger(Number(programNumber)) ? Number(programNumber) : null,
-      instrumentFamily: instrumentFamily ?? null,
-      midiSampleSet: `gm:${soundfont}`,
+      instrumentFamily: instrumentFamily ?? (percussion ? 'drums' : null),
+      isPercussion: percussion,
+      midiSampleSet: percussion ? 'pearl-acoustic-drums' : `gm:${soundfont}`,
     };
   }
 
+  const percussion = isPercussionTrack(track?.channel, track?.instrument, track?.instrumentFamily);
   const soundfont = soundfontNameFromMidiInstrument(track?.instrument, track?.programNumber);
 
   return {
@@ -187,8 +198,9 @@ function normalizeTrackMetadata(track, index = 0) {
     channel: Number.isFinite(Number(track?.channel)) ? Number(track.channel) : null,
     instrument: track?.instrument ?? null,
     programNumber: Number.isInteger(Number(track?.programNumber)) ? Number(track.programNumber) : null,
-    instrumentFamily: track?.instrumentFamily ?? null,
-    midiSampleSet: `gm:${soundfont}`,
+    instrumentFamily: track?.instrumentFamily ?? (percussion ? 'drums' : null),
+    isPercussion: percussion,
+    midiSampleSet: percussion ? 'pearl-acoustic-drums' : `gm:${soundfont}`,
   };
 }
 

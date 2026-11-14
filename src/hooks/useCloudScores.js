@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getFirebaseConfigError } from '../config/appConfig';
 import {
   connectFirebaseAuth,
   copyPublicScoreToUser,
   deleteScore,
+  deleteScoresInBatches,
+  deleteUserAccountAndData,
+  linkOrSignInWithGoogle,
   loadScore,
   loadPublicScore,
   logFirebasePermissionDebugHint,
@@ -25,7 +29,7 @@ function resolvePayloadStorageId(title, payload) {
 
 function reportCloudError(error) {
   logFirebasePermissionDebugHint(error);
-  console.error(error);
+  console.warn('Cloud library notice:', error?.message || error);
 }
 
 export function useCloudScores() {
@@ -57,13 +61,20 @@ export function useCloudScores() {
     if (firebaseCtxRef.current) return firebaseCtxRef.current;
     if (connectPromiseRef.current) return connectPromiseRef.current;
 
+    const configError = getFirebaseConfigError();
+    if (configError) {
+      setCloudStatus('unavailable');
+      setCloudError(configError);
+      return null;
+    }
+
     setCloudStatus('loading');
     setCloudError('');
     connectPromiseRef.current = connectFirebaseAuth(setUser)
       .then((result) => {
         if (!result?.ctx) {
           setCloudStatus('unavailable');
-          setCloudError('Firebase 尚未連線，請確認環境設定。');
+          setCloudError(getFirebaseConfigError() || 'Firebase 尚未連線，請確認環境設定。');
           return null;
         }
 
@@ -78,6 +89,12 @@ export function useCloudScores() {
       })
       .catch((error) => {
         reportCloudError(error);
+        const code = String(error?.code ?? '');
+        if (code.includes('api-key-not-valid') || code.includes('invalid-api-key')) {
+          setCloudStatus('unavailable');
+          setCloudError('Firebase API Key 無效或尚未設定，雲端曲庫已切換為離線模式。');
+          return null;
+        }
         setCloudStatus('error');
         setCloudError(error?.message || 'Firebase 連線失敗。');
         return null;
@@ -259,7 +276,11 @@ export function useCloudScores() {
     const connection = await getConnectedUser();
     if (!connection) return false;
     try {
-      await Promise.all(savedScores.map((saved) => deleteScore(connection.ctx, connection.uid, saved.id)));
+      await deleteScoresInBatches(
+        connection.ctx,
+        connection.uid,
+        savedScores.map((saved) => saved.id),
+      );
       scoreCacheRef.current.clear();
       setCloudError('');
       return true;
@@ -287,6 +308,46 @@ export function useCloudScores() {
     }
   }, [getConnectedUser]);
 
+  const linkGoogleAccount = useCallback(async () => {
+    const ctx = await ensureCloudConnection();
+    if (!ctx) return null;
+    try {
+      const nextUser = await linkOrSignInWithGoogle(ctx);
+      if (nextUser) {
+        userRef.current = nextUser;
+        setUser(nextUser);
+      }
+      setCloudError('');
+      return nextUser;
+    } catch (error) {
+      reportCloudError(error);
+      setCloudError(error?.message || 'Google 帳號綁定失敗。');
+      return null;
+    }
+  }, [ensureCloudConnection]);
+
+  const deleteCloudAccount = useCallback(async () => {
+    const connection = await getConnectedUser();
+    if (!connection) return false;
+    try {
+      await deleteUserAccountAndData(
+        connection.ctx,
+        connection.uid,
+        savedScores.map((item) => item.id),
+      );
+      scoreCacheRef.current.clear();
+      setSavedScores([]);
+      userRef.current = null;
+      setUser(null);
+      setCloudError('');
+      return true;
+    } catch (error) {
+      reportCloudError(error);
+      setCloudError(error?.message || '刪除雲端帳號與資料失敗。');
+      return false;
+    }
+  }, [getConnectedUser, savedScores]);
+
   return {
     savedScores,
     publicScores,
@@ -303,5 +364,7 @@ export function useCloudScores() {
     loadSharedScore,
     shareCloudScore,
     copyPublicScore,
+    linkGoogleAccount,
+    deleteCloudAccount,
   };
 }

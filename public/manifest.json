@@ -1,0 +1,27 @@
+{
+  "id": "./",
+  "name": "Universe Rhythm Recorder · 風物之詩琴互動演奏工作站",
+  "short_name": "Hina Lyre",
+  "description": "支援 21 鍵風物之詩琴即時演奏、MIDI 外接鍵盤、多軌合奏與 MIDI/MusicXML 轉檔的網頁音樂工作站。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#020617",
+  "orientation": "any",
+  "categories": ["music", "entertainment", "education"],
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./favicon.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

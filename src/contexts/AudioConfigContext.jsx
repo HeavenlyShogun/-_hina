@@ -9,6 +9,7 @@ const DEFAULT_AUDIO_CONFIG = {
   reverb: DEFAULT_SCORE_PARAMS.reverb,
   globalKeyOffset: DEFAULT_SCORE_PARAMS.globalKeyOffset,
   scaleMode: DEFAULT_SCORE_PARAMS.scaleMode,
+  sourcePreference: 'auto',
 };
 const AUDIO_CONFIG_STORAGE_KEY = 'universe-rhythm-recorder-audio@2';
 const LEGACY_AUDIO_CONFIG_KEYS = [
@@ -37,6 +38,7 @@ function readStoredAudioConfig() {
         ...(stored.reverb === undefined ? {} : { reverb: stored.reverb }),
         ...(stored.globalKeyOffset === undefined ? {} : { globalKeyOffset: stored.globalKeyOffset }),
         ...(stored.scaleMode === undefined ? {} : { scaleMode: stored.scaleMode }),
+        ...(stored.sourcePreference === undefined ? {} : { sourcePreference: stored.sourcePreference }),
       }
       : {};
   } catch {
@@ -56,6 +58,7 @@ function writeStoredAudioConfig(config) {
       reverb: config.reverb,
       globalKeyOffset: config.globalKeyOffset,
       scaleMode: config.scaleMode,
+      sourcePreference: config.sourcePreference,
     }));
   } catch {}
 }
@@ -88,11 +91,13 @@ export function AudioConfigProvider({
       ...(initialConfig.reverb === undefined ? {} : { reverb: initialConfig.reverb }),
       ...(initialConfig.globalKeyOffset === undefined ? {} : { globalKeyOffset: initialConfig.globalKeyOffset }),
       ...(initialConfig.scaleMode === undefined ? {} : { scaleMode: initialConfig.scaleMode }),
+      ...(initialConfig.sourcePreference === undefined ? {} : { sourcePreference: initialConfig.sourcePreference }),
     }));
   }, [
     initialConfig.globalKeyOffset,
     initialConfig.reverb,
     initialConfig.scaleMode,
+    initialConfig.sourcePreference,
     initialConfig.vol,
   ]);
 
@@ -100,17 +105,21 @@ export function AudioConfigProvider({
     writeStoredAudioConfig(config);
   }, [config]);
 
+  const configRef = useRef(config);
+  useEffect(() => {
+    configRef.current = config;
+  }, [config]);
+
   const updateConfig = useCallback((updater, options = {}) => {
-    setConfig((prev) => {
-      const patch = typeof updater === 'function' ? updater(prev) : updater;
-      const next = { ...prev, ...patch };
+    const prev = configRef.current;
+    const patch = typeof updater === 'function' ? updater(prev) : updater;
+    const next = { ...prev, ...patch };
+    configRef.current = next;
+    setConfig(next);
 
-      if (!options.silent && onConfigChangeRef.current) {
-        onConfigChangeRef.current(patch, next);
-      }
-
-      return next;
-    });
+    if (!options.silent && onConfigChangeRef.current) {
+      onConfigChangeRef.current(patch, next);
+    }
   }, []);
 
   const setVol = useCallback((nextValue) => {
@@ -139,6 +148,14 @@ export function AudioConfigProvider({
     updateConfig((prev) => ({ scaleMode: resolveNextValue(nextValue, prev.scaleMode) }));
   }, [updateConfig]);
 
+  const setSourcePreference = useCallback((nextValue) => {
+    updateConfig((prev) => {
+      const resolved = resolveNextValue(nextValue, prev.sourcePreference);
+      const valid = ['auto', 'sampled', 'synthesized'].includes(resolved) ? resolved : 'auto';
+      return { sourcePreference: valid };
+    });
+  }, [updateConfig]);
+
   const value = useMemo(() => ({
     ...config,
     setVol,
@@ -147,10 +164,12 @@ export function AudioConfigProvider({
     onToggleReverb,
     setGlobalKeyOffset,
     setScaleMode,
+    setSourcePreference,
     renderConfig: {
       tone: config.tone,
       outputGain: config.vol,
       reverbAmount: config.reverb ? 0.45 : 0,
+      sourcePreference: config.sourcePreference,
     },
   }), [
     config,
@@ -158,6 +177,7 @@ export function AudioConfigProvider({
     setGlobalKeyOffset,
     setReverb,
     setScaleMode,
+    setSourcePreference,
     setTone,
     setVol,
   ]);

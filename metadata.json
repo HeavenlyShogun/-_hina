@@ -1,0 +1,5 @@
+{
+  "name": "Universe Rhythm Recorder · 風物之詩琴互動演奏工作站",
+  "description": "支援 21 鍵風物之詩琴即時演奏、MIDI 外接鍵盤、多軌合奏（Solo / Band / Orchestra）、MIDI 與 MusicXML/MXL 轉檔及雲端曲庫分享的網頁音樂工作站。",
+  "requestFramePermissions": []
+}

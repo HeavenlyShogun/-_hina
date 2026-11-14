@@ -28,8 +28,20 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Setup Java for Firebase Emulators
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
       - name: Install dependencies
         run: npm ci
+
+      - name: Run unit tests (Release Gate)
+        run: npm run test:unit
+
+      - name: Verify Firebase security rules in emulators (Release Gate)
+        run: npx firebase emulators:exec --only firestore,storage --project demo-hina-ci "npm run test:rules:emulator"
 
       - name: Build
         run: npm run build:pages
@@ -37,7 +49,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           VITE_APP_ID: ${{ vars.VITE_APP_ID }}
           VITE_FIREBASE_CONFIG: ${{ secrets.VITE_FIREBASE_CONFIG }}
-          VITE_INITIAL_AUTH_TOKEN: ${{ secrets.VITE_INITIAL_AUTH_TOKEN }}
+          VITE_FIREBASE_APPCHECK_SITE_KEY: ${{ vars.VITE_FIREBASE_APPCHECK_SITE_KEY }}
           VITE_CUSTOM_DOMAIN: ${{ vars.VITE_CUSTOM_DOMAIN }}
 
       - name: Setup Pages

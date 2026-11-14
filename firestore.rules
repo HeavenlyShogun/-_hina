@@ -11,23 +11,35 @@ service cloud.firestore {
     }
     function optionalNumber(field, minValue, maxValue) {
       return !request.resource.data.keys().hasAny([field])
+        || request.resource.data[field] == null
         || (request.resource.data[field] is number
           && request.resource.data[field] >= minValue
           && request.resource.data[field] <= maxValue);
     }
     function optionalString(field, maxSize) {
       return !request.resource.data.keys().hasAny([field])
+        || request.resource.data[field] == null
         || (request.resource.data[field] is string && request.resource.data[field].size() <= maxSize);
     }
     function optionalBool(field) {
-      return !request.resource.data.keys().hasAny([field]) || request.resource.data[field] is bool;
+      return !request.resource.data.keys().hasAny([field])
+        || request.resource.data[field] == null
+        || request.resource.data[field] is bool;
     }
     function optionalMap(field) {
-      return !request.resource.data.keys().hasAny([field]) || request.resource.data[field] is map;
+      return !request.resource.data.keys().hasAny([field])
+        || request.resource.data[field] == null
+        || request.resource.data[field] is map;
     }
     function optionalList(field, maxSize) {
       return !request.resource.data.keys().hasAny([field])
+        || request.resource.data[field] == null
         || (request.resource.data[field] is list && request.resource.data[field].size() <= maxSize);
+    }
+    function optionalTimestamp(field) {
+      return !request.resource.data.keys().hasAny([field])
+        || request.resource.data[field] == null
+        || request.resource.data[field] is timestamp;
     }
     function validScore() {
       return request.resource.data.keys().hasAll(['title', 'updatedAt', 'content', 'ownerUid'])
@@ -39,19 +51,30 @@ service cloud.firestore {
         && optionalNumber('timeSigDen', 1, 32)
         && optionalNumber('charResolution', 1, 64)
         && optionalNumber('globalKeyOffset', -24, 24)
-        && optionalString('tone', 32)
+        && optionalNumber('vol', 0, 2)
+        && optionalNumber('resolution', 1, 9600)
+        && optionalNumber('articulationRatio', 0, 4)
+        && optionalString('tone', 64)
         && optionalString('scaleMode', 32)
-        && optionalString('sourceType', 16)
+        && optionalString('sourceType', 32)
+        && optionalString('sourceFormat', 64)
+        && optionalString('storageFormat', 64)
+        && optionalString('version', 32)
+        && optionalString('playbackMode', 32)
         && optionalString('compilerVersion', 80)
         && optionalString('referenceNotes', 4000)
         && optionalString('ownerUid', 160)
         && optionalString('publicId', 600)
         && optionalString('privateScoreId', 300)
+        && optionalString('migratedFromUid', 160)
+        && optionalString('originalScoreId', 300)
         && optionalBool('reverb')
         && optionalBool('isPublic')
         && optionalMap('accidentals')
         && optionalMap('contentStorage')
-        && optionalList('references', 8);
+        && optionalMap('instrumentConfig')
+        && optionalList('references', 8)
+        && optionalTimestamp('sharedAt');
     }
     function validSummary() {
       return request.resource.data.keys().hasAll(['title', 'updatedAt', 'contentLength', 'ownerUid'])
@@ -66,18 +89,27 @@ service cloud.firestore {
         && optionalNumber('charResolution', 1, 64)
         && optionalNumber('globalKeyOffset', -24, 24)
         && optionalNumber('copiedCount', 0, 1000000000)
-        && optionalString('sourceType', 16)
+        && optionalString('sourceType', 32)
+        && optionalString('sourceFormat', 64)
+        && optionalString('storageFormat', 64)
+        && optionalString('version', 32)
+        && optionalString('playbackMode', 32)
         && optionalString('scaleMode', 32)
-        && optionalString('tone', 32)
+        && optionalString('tone', 64)
         && optionalString('referenceNotes', 4000)
         && optionalString('compilerVersion', 80)
         && optionalString('ownerUid', 160)
         && optionalString('publicId', 600)
+        && optionalString('privateScoreId', 300)
+        && optionalString('migratedFromUid', 160)
+        && optionalString('originalScoreId', 300)
         && optionalBool('reverb')
         && optionalBool('isPublic')
         && optionalMap('accidentals')
         && optionalMap('contentStorage')
-        && optionalList('references', 8);
+        && optionalMap('instrumentConfig')
+        && optionalList('references', 8)
+        && optionalTimestamp('sharedAt');
     }
     function immutableOwnerFields() {
       return request.resource.data.ownerUid == resource.data.ownerUid
@@ -109,6 +141,12 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time && validSummary();
       allow update: if owner(uid) && request.resource.data.ownerUid == uid
         && immutableOwnerFields() && validSummary();
+    }
+    match /artifacts/{appId}/users/{uid}/migrations/{migrationId} {
+      allow read, delete: if owner(uid);
+      allow create, update: if owner(uid)
+        && request.resource.data.targetUid == uid
+        && request.resource.data.status in ['pending', 'in_progress', 'completed', 'failed'];
     }
     match /artifacts/{appId}/publicScores/{scoreId} {
       allow read: if resource.data.isPublic == true;

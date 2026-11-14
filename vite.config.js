@@ -23,6 +23,11 @@ function resolvePort(value, fallback) {
   return Number.isFinite(port) && port > 0 ? port : fallback;
 }
 
+function resolveOptionalPort(value) {
+  const port = Number(value);
+  return Number.isInteger(port) && port > 0 ? port : undefined;
+}
+
 function normalizeBasePath(value) {
   const trimmed = String(value ?? '').trim();
   if (!trimmed) {
@@ -110,6 +115,8 @@ export default defineConfig(({ command, mode }) => {
   const customDomain = resolveCustomDomain(env);
   const repo = resolveRepositoryName(env);
   const port = resolvePort(env.VITE_DEV_PORT, 5173);
+  const hmrClientPort = resolveOptionalPort(env.VITE_HMR_CLIENT_PORT);
+  const strictPort = env.VITE_STRICT_PORT === 'true';
   const usePolling = env.VITE_USE_POLLING === 'true';
   const explicitBase = normalizeBasePath(env.VITE_PUBLIC_BASE);
   const buildBase = resolveBuildBasePath({
@@ -120,12 +127,15 @@ export default defineConfig(({ command, mode }) => {
   });
   const buildOutDir = resolveBuildOutDir(deployTarget);
 
+  const externalizeScoreLibrary = deployTarget === DEPLOY_TARGETS.FIREBASE
+    && (process.env.VITE_USE_STORAGE_SCORE_LIBRARY === 'true' || env.VITE_USE_STORAGE_SCORE_LIBRARY === 'true');
+
   return {
     root: ROOT_DIR,
     base: command === 'build' ? buildBase : '/',
     plugins: [
       react(),
-      ...(deployTarget === DEPLOY_TARGETS.FIREBASE
+      ...(externalizeScoreLibrary
         ? [externalizeFirebaseScoreLibrary(buildOutDir)]
         : []),
     ],
@@ -140,19 +150,17 @@ export default defineConfig(({ command, mode }) => {
     server: {
       host: env.VITE_DEV_HOST?.trim() || '0.0.0.0',
       port,
-      strictPort: true,
+      strictPort,
       fs: {
         allow: [ROOT_DIR],
       },
       watch: usePolling ? { usePolling: true, interval: 300 } : undefined,
-      hmr: {
-        clientPort: port,
-      },
+      hmr: hmrClientPort ? { clientPort: hmrClientPort } : true,
     },
     preview: {
       host: env.VITE_DEV_HOST?.trim() || '0.0.0.0',
       port,
-      strictPort: true,
+      strictPort,
     },
     build: {
       outDir: buildOutDir,
@@ -168,7 +176,7 @@ export default defineConfig(({ command, mode }) => {
               ? packagePath.split('/').slice(0, 2).join('/')
               : packagePath.split('/')[0];
 
-            if (['react', 'react-dom', 'scheduler', 'react-router', 'react-router-dom'].includes(packageName)) {
+            if (['react', 'react-dom', 'scheduler'].includes(packageName)) {
               return 'react-vendor';
             }
             if (packageName === 'firebase' || packageName.startsWith('@firebase/')) {
@@ -177,7 +185,6 @@ export default defineConfig(({ command, mode }) => {
             if (packageName === 'tone') return 'tone-vendor';
             if (packageName === '@tonejs/midi') return 'midi-vendor';
             if (packageName === 'lucide-react') return 'icons-vendor';
-            if (packageName === 'zustand') return 'state-vendor';
 
             return undefined;
           },

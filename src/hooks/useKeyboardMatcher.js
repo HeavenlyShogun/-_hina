@@ -328,28 +328,38 @@ export default function useKeyboardMatcher({
 
       if (current.enabled && current.onJudge && current.noteIndex.notes.length > 0) {
         const currentTick = Math.max(0, Math.round(Number(current.controller.getCurrentTick()) || 0));
+        const controllerState = current.controller.getState?.();
+        const isActivelyPlaying = !controllerState || controllerState.status === 'playing';
         const notes = current.noteIndex.notes;
-        let cursor = missCursorRef.current;
 
-        while (cursor < notes.length) {
-          const note = notes[cursor];
-          if (note.startTick + current.hitWindowTicks >= currentTick) {
-            break;
+        if (!isActivelyPlaying) {
+          missCursorRef.current = lowerBound(
+            current.noteIndex.startTicks,
+            Math.max(0, currentTick - current.hitWindowTicks),
+          );
+        } else {
+          let cursor = missCursorRef.current;
+
+          while (cursor < notes.length) {
+            const note = notes[cursor];
+            if (note.startTick + current.hitWindowTicks >= currentTick) {
+              break;
+            }
+
+            if (!resolvedNoteIdsRef.current.has(note.id)) {
+              resolvedNoteIdsRef.current.add(note.id);
+              current.onJudge?.(createJudgementPayload(note, {
+                grade: 'MISS',
+                currentTick,
+                hitWindowTicks: current.hitWindowTicks,
+              }));
+            }
+
+            cursor += 1;
           }
 
-          if (!resolvedNoteIdsRef.current.has(note.id)) {
-            resolvedNoteIdsRef.current.add(note.id);
-            current.onJudge?.(createJudgementPayload(note, {
-              grade: 'MISS',
-              currentTick,
-              hitWindowTicks: current.hitWindowTicks,
-            }));
-          }
-
-          cursor += 1;
+          missCursorRef.current = cursor;
         }
-
-        missCursorRef.current = cursor;
       }
 
       rafIdRef.current = window.requestAnimationFrame(scanMisses);
@@ -360,6 +370,48 @@ export default function useKeyboardMatcher({
     return () => {
       window.cancelAnimationFrame(rafIdRef.current);
     };
+  }, []);
+
+  const evaluateKeyJudgement = useCallback((mappedKey) => {
+    const current = stateRef.current;
+    if (!mappedKey || !current.enabled || !current.onJudge) {
+      return null;
+    }
+
+    const currentTick = Math.max(0, Math.round(Number(current.controller.getCurrentTick()) || 0));
+    const matchedNote = findMatchingNote({
+      noteIndex: current.noteIndex,
+      key: mappedKey,
+      currentTick,
+      hitWindowTicks: Math.max(1, Math.round(Number(current.hitWindowTicks) || DEFAULT_HIT_WINDOW_TICKS)),
+      resolvedNoteIds: resolvedNoteIdsRef.current,
+    });
+
+    if (!matchedNote) {
+      return null;
+    }
+
+    const deltaTicks = Math.round(currentTick - matchedNote.startTick);
+    const absDeltaTicks = Math.abs(deltaTicks);
+    const grade = classifyGrade(
+      absDeltaTicks,
+      current.perfectWindowTicks,
+      current.hitWindowTicks,
+    );
+
+    if (!grade) {
+      return null;
+    }
+
+    resolvedNoteIdsRef.current.add(matchedNote.id);
+    hitNoteIdsRef.current.add(matchedNote.id);
+    const payload = createJudgementPayload(matchedNote, {
+      grade,
+      currentTick,
+      hitWindowTicks: current.hitWindowTicks,
+    });
+    current.onJudge?.(payload);
+    return payload;
   }, []);
 
   useEffect(() => {
@@ -409,43 +461,7 @@ export default function useKeyboardMatcher({
       event.preventDefault();
       pressedKeysRef.current.add(mappedKey);
       current.onKeyActivate?.(mappedKey);
-
-      if (!current.onJudge) {
-        return;
-      }
-
-      const currentTick = Math.max(0, Math.round(Number(current.controller.getCurrentTick()) || 0));
-      const matchedNote = findMatchingNote({
-        noteIndex: current.noteIndex,
-        key: mappedKey,
-        currentTick,
-        hitWindowTicks: Math.max(1, Math.round(Number(current.hitWindowTicks) || DEFAULT_HIT_WINDOW_TICKS)),
-        resolvedNoteIds: resolvedNoteIdsRef.current,
-      });
-
-      if (!matchedNote) {
-        return;
-      }
-
-      const deltaTicks = Math.round(currentTick - matchedNote.startTick);
-      const absDeltaTicks = Math.abs(deltaTicks);
-      const grade = classifyGrade(
-        absDeltaTicks,
-        current.perfectWindowTicks,
-        current.hitWindowTicks,
-      );
-
-      if (!grade) {
-        return;
-      }
-
-      resolvedNoteIdsRef.current.add(matchedNote.id);
-      hitNoteIdsRef.current.add(matchedNote.id);
-      current.onJudge?.(createJudgementPayload(matchedNote, {
-        grade,
-        currentTick,
-        hitWindowTicks: current.hitWindowTicks,
-      }));
+      evaluateKeyJudgement(mappedKey);
     };
 
     const handleKeyUp = (event) => {
@@ -468,7 +484,7 @@ export default function useKeyboardMatcher({
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', releasePressedKeys);
     };
-  }, []);
+  }, [evaluateKeyJudgement]);
 
   return {
     keymap: KEYBOARD_KEYMAP,
@@ -481,6 +497,7 @@ export default function useKeyboardMatcher({
       perfectWindowTicks,
       goodWindowTicks: hitWindowTicks,
     },
+    judgeExternalKey: evaluateKeyJudgement,
     clearMatchedNotes: resetPracticeState,
     resetPracticeState,
   };

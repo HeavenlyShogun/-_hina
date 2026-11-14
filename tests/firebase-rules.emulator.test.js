@@ -125,15 +125,100 @@ test('public copiedCount increments once per user and duplicate ledger writes ar
   await assertFails(attackerUpdate.commit());
 });
 
-test('Storage score.json is readable by its owner only', async () => {
-  const path = 'artifacts/hina-test/users/owner/scores/private-score/score.json';
+test('Storage score.json and versioned score-<version>.json are readable by owner only', async () => {
+  const legacyPath = 'artifacts/hina-test/users/owner/scores/private-score/score.json';
+  const versionedPath = 'artifacts/hina-test/users/owner/scores/private-score/score-1763120000-a1b2c3d4.json';
   const bucketUrl = `gs://${projectId}.appspot.com`;
   const ownerStorage = env.authenticatedContext('owner').storage(bucketUrl);
-  await assertSucceeds(uploadString(ref(ownerStorage, path), '{}', 'raw', { contentType: 'application/json' }));
-  await assertSucceeds(getBytes(ref(ownerStorage, path)));
+  await assertSucceeds(uploadString(ref(ownerStorage, legacyPath), '{}', 'raw', { contentType: 'application/json' }));
+  await assertSucceeds(uploadString(ref(ownerStorage, versionedPath), '{}', 'raw', { contentType: 'application/json; charset=utf-8' }));
+  await assertSucceeds(getBytes(ref(ownerStorage, legacyPath)));
+  await assertSucceeds(getBytes(ref(ownerStorage, versionedPath)));
 
   const anotherUserStorage = env.authenticatedContext('visitor').storage(bucketUrl);
   const visitorStorage = env.unauthenticatedContext().storage(bucketUrl);
-  await assertFails(getBytes(ref(anotherUserStorage, path)));
-  await assertFails(getBytes(ref(visitorStorage, path)));
+  await assertFails(getBytes(ref(anotherUserStorage, legacyPath)));
+  await assertFails(getBytes(ref(anotherUserStorage, versionedPath)));
+  await assertFails(getBytes(ref(visitorStorage, versionedPath)));
 });
+
+test('first-time publish of an earlier private score succeeds when public docs use serverTimestamp() for createdAt', async () => {
+  const ownerDb = env.authenticatedContext('owner').firestore();
+  const privateRef = doc(ownerDb, scorePath('owner', 'saved-earlier'));
+  const privateSummaryRef = doc(ownerDb, 'artifacts/hina-test/users/owner/scoreSummaries/saved-earlier');
+  const publicRef = doc(ownerDb, 'artifacts/hina-test/publicScores/owner_saved-earlier');
+  const publicSummaryRef = doc(ownerDb, publicSummaryPath('owner_saved-earlier'));
+
+  // 1. Save private score first at T1
+  const saveBatch = writeBatch(ownerDb);
+  saveBatch.set(privateRef, {
+    title: 'Saved Earlier',
+    content: '{}',
+    ownerUid: 'owner',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    isPublic: false,
+  });
+  saveBatch.set(privateSummaryRef, {
+    title: 'Saved Earlier',
+    contentLength: 2,
+    ownerUid: 'owner',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    isPublic: false,
+  });
+  await assertSucceeds(saveBatch.commit());
+
+  const savedPrivateSnap = await getDoc(privateRef);
+  const originalPrivateCreatedAt = savedPrivateSnap.data().createdAt;
+
+  // Wait briefly so request.time advances past originalPrivateCreatedAt
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  // 2. First-time publish at T2: private score keeps originalPrivateCreatedAt, public score gets serverTimestamp()
+  const publishBatch = writeBatch(ownerDb);
+  publishBatch.set(privateRef, {
+    title: 'Saved Earlier',
+    content: '{}',
+    ownerUid: 'owner',
+    createdAt: originalPrivateCreatedAt,
+    updatedAt: serverTimestamp(),
+    sharedAt: serverTimestamp(),
+    publicId: 'owner_saved-earlier',
+    isPublic: true,
+  });
+  publishBatch.set(privateSummaryRef, {
+    title: 'Saved Earlier',
+    contentLength: 2,
+    ownerUid: 'owner',
+    createdAt: originalPrivateCreatedAt,
+    updatedAt: serverTimestamp(),
+    sharedAt: serverTimestamp(),
+    publicId: 'owner_saved-earlier',
+    isPublic: true,
+  });
+  publishBatch.set(publicRef, {
+    title: 'Saved Earlier',
+    content: '{}',
+    ownerUid: 'owner',
+    privateScoreId: 'saved-earlier',
+    publicId: 'owner_saved-earlier',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    sharedAt: serverTimestamp(),
+    isPublic: true,
+  });
+  publishBatch.set(publicSummaryRef, {
+    title: 'Saved Earlier',
+    contentLength: 2,
+    ownerUid: 'owner',
+    publicId: 'owner_saved-earlier',
+    copiedCount: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    sharedAt: serverTimestamp(),
+    isPublic: true,
+  });
+  await assertSucceeds(publishBatch.commit());
+});
+

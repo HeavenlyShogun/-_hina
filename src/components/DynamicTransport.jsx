@@ -90,8 +90,8 @@ const DynamicTransport = memo(({ title = '', queue: libraryScores = [], bpm = 90
     <section className="relative z-20 w-full rounded-[26px] border border-sky-200/20 bg-slate-950/75 p-4 text-slate-50 shadow-[0_24px_70px_rgba(2,6,23,.38)] backdrop-blur-xl sm:p-5" aria-label="Playback controls">
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(260px,auto)_minmax(0,1fr)] sm:gap-4">
         <div className="min-w-0">
-          <div className={`truncate text-sm font-bold ${isPlaying ? 'transport-title-active' : ''}`} title={title}>{title || '\u5c1a\u672a\u9078\u64c7\u6a02\u66f2'}</div>
-          <div className="mt-1 text-[10px] font-bold tracking-[.18em] text-cyan-200/65">\u266a {actualBpm} BPM</div>
+          <div className={`truncate text-sm font-bold ${isPlaying ? 'transport-title-active' : ''}`} title={title}>{title || '尚未選擇樂曲'}</div>
+          <div className="mt-1 text-[10px] font-bold tracking-[.18em] text-cyan-200/65">♪ {actualBpm} BPM</div>
         </div>
         <div className="col-span-2 flex items-center justify-center gap-2 sm:col-span-1 sm:gap-4">
           <button type="button" aria-label="Toggle shuffle" aria-pressed={playMode === 'shuffle'} onClick={() => setMode(playMode === 'shuffle' ? 'sequence' : 'shuffle')} className={`relative rounded-full p-2 transition active:scale-95 ${playMode === 'shuffle' ? 'text-cyan-300' : 'text-slate-400 hover:text-white'}`}><Shuffle size={18} />{playMode === 'shuffle' && <i className="absolute bottom-0.5 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-cyan-300 shadow-[0_0_8px_2px_rgba(103,232,249,.65)]" />}</button>
@@ -104,7 +104,7 @@ const DynamicTransport = memo(({ title = '', queue: libraryScores = [], bpm = 90
           <button type="button" aria-label={`Repeat mode: ${modeText}`} aria-pressed={playMode === 'loop-all' || playMode === 'loop-one'} onClick={() => setMode(nextRepeatMode[playMode] ?? 'loop-all')} className={`relative rounded-full p-2 transition active:scale-95 ${playMode === 'loop-all' || playMode === 'loop-one' ? 'text-cyan-300' : 'text-slate-400 hover:text-white'}`}>{playMode === 'loop-one' ? <Repeat1 size={18} /> : <Repeat size={18} />}{(playMode === 'loop-all' || playMode === 'loop-one') && <i className="absolute bottom-0.5 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-cyan-300" />}</button>
         </div>
         <div className="col-span-2 flex min-w-0 justify-center sm:col-span-1 sm:justify-end">
-          <button type="button" onClick={() => setQueueOpen((open) => !open)} aria-expanded={queueOpen} className="flex items-center gap-2 rounded-full px-3 py-2 text-xs text-slate-300 hover:bg-white/10 hover:text-white"><ListMusic size={17} /><span className="font-mono">{secondsLabel(current)} / {secondsLabel(duration)}</span><span className="hidden md:inline">\u4f75\u5217 {visibleQueue.length}</span></button>
+          <button type="button" onClick={() => setQueueOpen((open) => !open)} aria-expanded={queueOpen} className="flex items-center gap-2 rounded-full px-3 py-2 text-xs text-slate-300 hover:bg-white/10 hover:text-white"><ListMusic size={17} /><span className="font-mono">{secondsLabel(current)} / {secondsLabel(duration)}</span><span className="hidden md:inline">佇列 {visibleQueue.length}</span></button>
         </div>
       </div>
       <div className="mt-3 flex items-center gap-3 sm:mt-4">
@@ -112,9 +112,9 @@ const DynamicTransport = memo(({ title = '', queue: libraryScores = [], bpm = 90
         <input aria-label="Playback position" type="range" min="0" max={duration || 1} step="0.1" value={current} onChange={(event) => previewTime(event.target.value)} onPointerUp={(event) => commitTime(event.currentTarget.value)} onKeyUp={(event) => commitTime(event.currentTarget.value)} className="h-1.5 min-w-0 flex-1 cursor-pointer accent-cyan-300" />
         <span className="w-10 shrink-0 font-mono text-[10px] text-slate-400 sm:hidden">{secondsLabel(duration)}</span>
       </div>
-      {scrub !== null && <div className="mt-1 text-center font-mono text-[10px] text-cyan-200">\u9810\u89bd {secondsLabel(scrub)}</div>}
+      {scrub !== null && <div className="mt-1 text-center font-mono text-[10px] text-cyan-200">預覽 {secondsLabel(scrub)}</div>}
       {queueOpen && <div className="mt-4 max-h-56 overflow-auto rounded-xl border border-white/10 bg-slate-900/80 p-2 shadow-xl">
-        {visibleQueue.length ? visibleQueue.map((item, index) => <button key={item.id ?? item.slug ?? item.filename ?? index} type="button" onClick={() => chooseTrack(index)} className={`flex w-full items-center gap-3 truncate rounded-lg px-3 py-2 text-left text-xs ${index === activeIndex ? 'bg-cyan-300/15 text-cyan-100' : 'text-slate-300 hover:bg-white/5'}`}><span className="w-6 shrink-0 font-mono text-cyan-200/70">{String(index + 1).padStart(2, '0')}</span><span className="truncate">{item.displayTitle ?? item.title ?? item.filename}</span>{index === activeIndex && <span className="equalizer ml-auto flex h-4 shrink-0 items-end gap-0.5" aria-label={'\u6b63\u5728\u64ad\u653e'}><i /><i /><i /></span>}</button>) : <p className="px-3 py-2 text-xs text-slate-400">\u4f75\u5217\u76ee\u524d\u70ba\u7a7a</p>}
+        {visibleQueue.length ? visibleQueue.map((item, index) => <button key={item.id ?? item.slug ?? item.filename ?? index} type="button" onClick={() => chooseTrack(index)} className={`flex w-full items-center gap-3 truncate rounded-lg px-3 py-2 text-left text-xs ${index === activeIndex ? 'bg-cyan-300/15 text-cyan-100' : 'text-slate-300 hover:bg-white/5'}`}><span className="w-6 shrink-0 font-mono text-cyan-200/70">{String(index + 1).padStart(2, '0')}</span><span className="truncate">{item.displayTitle ?? item.title ?? item.filename}</span>{index === activeIndex && <span className="equalizer ml-auto flex h-4 shrink-0 items-end gap-0.5" aria-label="正在播放"><i /><i /><i /></span>}</button>) : <p className="px-3 py-2 text-xs text-slate-400">佇列目前為空</p>}
       </div>}
     </section>
   );

@@ -1,6 +1,6 @@
 import { getInstrumentDefinition } from '../constants/instruments.js';
+import { TONE_PRESETS, DYNAMIC_TONE_OVERRIDES } from '../constants/tonePresets.js';
 import * as Tone from 'tone';
-import JSON5 from 'json5';
 
 const DEFAULT_RENDER_CONFIG = {
   tone: 'piano',
@@ -29,420 +29,6 @@ const PIANO_TONE_SHAPING = {
   highShelfMaxGain: -12,
   lowpassMinFrequency: 3000,
   lowpassMaxFrequency: 13200,
-};
-
-const TONE_PRESETS = {
-  'midi-original': {
-    tone: 'midi-original',
-    engine: 'sampler',
-    sampleSet: 'gm:acoustic_grand_piano',
-    layerGain: 0.95,
-    type: 'triangle',
-    dur: 4.2,
-    atk: 0.003,
-    dec: 0.24,
-    sus: 0.74,
-    pk: 0.9,
-    release: 0.42,
-    velocity: 0.86,
-  },
-  piano: {
-    tone: 'piano',
-    engine: 'sampler',
-    sampleSet: 'piano',
-    pianoTimbre: true,
-    layerGain: 0.92,
-    type: 'triangle',
-    dur: 5.8,
-    atk: 0.002,
-    dec: 0.34,
-    sus: 0.7,
-    pk: 0.86,
-    flt: true,
-    fltStartMult: 10,
-    fltEndMult: 2.8,
-    fltDec: 0.48,
-    harmonics: [
-      { ratio: 2, gain: 0.26, type: 'triangle', detune: -2 },
-      { ratio: 3, gain: 0.12, type: 'sine', detune: 3 },
-      { ratio: 4, gain: 0.055, type: 'sine', detune: -4 },
-      { ratio: 5, gain: 0.024, type: 'sine', detune: 2 },
-    ],
-    nBufKey: 'shortNoise',
-    nDur: 0.026,
-    nVol: 0.028,
-    hammerNoise: true,
-    hammerDur: 0.018,
-    hammerVol: 0.06,
-    release: 0.64,
-    velocity: 0.82,
-  },
-  'bright-acoustic-piano': {
-    tone: 'bright-acoustic-piano',
-    engine: 'sampler',
-    sampleSet: 'gm:bright_acoustic_piano',
-    layerGain: 0.66,
-    type: 'triangle',
-    dur: 4.4,
-    atk: 0.003,
-    dec: 0.28,
-    sus: 0.58,
-    pk: 0.54,
-    flt: true,
-    fltEndMult: 3.2,
-    samplerFilterFrequency: 4200,
-    samplerFilterQ: 0.18,
-    release: 0.5,
-    velocity: 0.72,
-  },
-  'electric-guitar-clean': {
-    tone: 'electric-guitar-clean',
-    engine: 'sampler',
-    sampleSet: 'acoustic-guitar',
-    layerGain: 0.82,
-    type: 'sawtooth',
-    dur: 2.8,
-    atk: 0.002,
-    dec: 0.16,
-    sus: 0.34,
-    pk: 0.72,
-    flt: true,
-    fltStartMult: 9,
-    fltEndMult: 2.8,
-    fltDec: 0.22,
-    samplerFilterFrequency: 5200,
-    samplerFilterQ: 0.22,
-    harmonics: [
-      { ratio: 2, gain: 0.18, type: 'triangle', detune: -7 },
-      { ratio: 3, gain: 0.075, type: 'square', detune: 5 },
-      { ratio: 4, gain: 0.035, type: 'sawtooth', detune: -3 },
-    ],
-    nBufKey: 'shortNoise',
-    nDur: 0.018,
-    nVol: 0.045,
-    vibratoDepth: 2.2,
-    vibratoRate: 5.8,
-    vibratoDelay: 0.22,
-    release: 0.22,
-    velocity: 0.82,
-  },
-  bass: {
-    tone: 'bass',
-    engine: 'sampler',
-    sampleSet: 'gm:electric_bass_finger',
-    layerGain: 0.84,
-    type: 'triangle',
-    dur: 3.2,
-    atk: 0.004,
-    dec: 0.18,
-    sus: 0.58,
-    pk: 0.68,
-    flt: true,
-    fltStartMult: 8,
-    fltEndMult: 2.4,
-    fltDec: 0.32,
-    release: 0.3,
-    velocity: 0.8,
-  },
-  'orchestral-harp': {
-    tone: 'orchestral-harp',
-    engine: 'sampler',
-    sampleSet: 'harp',
-    layerGain: 0.76,
-    type: 'triangle',
-    dur: 3.4,
-    atk: 0.004,
-    dec: 0.2,
-    sus: 0.48,
-    pk: 0.72,
-    flt: true,
-    fltEndMult: 3.5,
-    samplerFilterFrequency: 6200,
-    samplerFilterQ: 0.22,
-    release: 0.36,
-    velocity: 0.82,
-  },
-  'concert-flute': {
-    tone: 'concert-flute',
-    engine: 'sampler',
-    sampleSet: 'flute',
-    layerGain: 0.7,
-    type: 'sine',
-    dur: 2.8,
-    atk: 0.025,
-    dec: 0.2,
-    sus: 0.78,
-    pk: 0.52,
-    samplerFilterFrequency: 7600,
-    samplerFilterQ: 0.18,
-    vibratoDepth: 2.2,
-    vibratoRate: 5.2,
-    vibratoDelay: 0.12,
-    release: 0.42,
-    velocity: 0.78,
-  },
-  'acoustic-drums': {
-    tone: 'acoustic-drums',
-    engine: 'sampler',
-    sampleSet: 'pearl-acoustic-drums',
-    layerGain: 0.58,
-    type: 'triangle',
-    dur: 0.9,
-    atk: 0.001,
-    dec: 0.12,
-    sus: 0.2,
-    pk: 0.54,
-    samplerFilterFrequency: 7800,
-    samplerFilterQ: 0.2,
-    release: 0.16,
-    velocity: 0.72,
-  },
-  drums: {
-    tone: 'drums',
-    engine: 'sampler',
-    sampleSet: 'pearl-acoustic-drums',
-    layerGain: 0.58,
-    type: 'triangle',
-    dur: 0.9,
-    atk: 0.001,
-    dec: 0.12,
-    sus: 0.2,
-    pk: 0.54,
-    samplerFilterFrequency: 7800,
-    samplerFilterQ: 0.2,
-    release: 0.16,
-    velocity: 0.72,
-  },
-  'tongue-drum': {
-    tone: 'tongue-drum',
-    engine: 'sampler',
-    sampleSet: 'steel-drums',
-    layerGain: 0.78,
-    type: 'triangle',
-    dur: 3,
-    atk: 0.02,
-    dec: 0.5,
-    sus: 0.2,
-    pk: 0.6,
-    flt: true,
-    fltStartMult: 3,
-    fltEndMult: 1,
-    fltDec: 0.6,
-    nBufKey: 'noise',
-    nDur: 0.03,
-    nVol: 0.05,
-    release: 0.14,
-    velocity: 0.85,
-  },
-  violin: {
-    tone: 'violin',
-    engine: 'sampler',
-    sampleSet: 'gm:violin',
-    layerGain: 0.8,
-    type: 'sawtooth',
-    dur: 3.4,
-    atk: 0.02,
-    dec: 0.24,
-    sus: 0.72,
-    pk: 0.56,
-    flt: true,
-    fltStartMult: 6.8,
-    fltEndMult: 2.2,
-    fltDec: 0.42,
-    vibratoDepth: 2.8,
-    vibratoRate: 5.6,
-    vibratoDelay: 0.16,
-    release: 0.4,
-    velocity: 0.8,
-  },
-  'electric-guitar': {
-    tone: 'electric-guitar',
-    engine: 'sampler',
-    sampleSet: 'gm:electric_guitar_clean',
-    layerGain: 0.82,
-    type: 'sawtooth',
-    dur: 2.8,
-    atk: 0.002,
-    dec: 0.16,
-    sus: 0.34,
-    pk: 0.72,
-    flt: true,
-    fltStartMult: 9,
-    fltEndMult: 2.8,
-    fltDec: 0.22,
-    samplerFilterFrequency: 5200,
-    samplerFilterQ: 0.22,
-    release: 0.22,
-    velocity: 0.82,
-  },
-  glockenspiel: {
-    tone: 'glockenspiel',
-    engine: 'sampler',
-    sampleSet: 'gm:glockenspiel',
-    layerGain: 0.9,
-    type: 'triangle',
-    dur: 2.2,
-    atk: 0.001,
-    dec: 0.14,
-    sus: 0.42,
-    pk: 0.56,
-    flt: true,
-    fltEndMult: 4.2,
-    samplerFilterFrequency: 7000,
-    samplerFilterQ: 0.16,
-    release: 0.26,
-    velocity: 0.78,
-  },
-  'tongue-drum-electronic': {
-    tone: 'tongue-drum-electronic',
-    engine: 'polysynth',
-    layerGain: 0.78,
-    type: 'sine',
-    dur: 4.2,
-    atk: 0.008,
-    dec: 0.72,
-    sus: 0.08,
-    pk: 0.62,
-    flt: true,
-    fltStartMult: 5.8,
-    fltEndMult: 1.1,
-    fltDec: 0.72,
-    harmonics: [
-      { ratio: 2, gain: 0.16, type: 'sine', detune: 6 },
-      { ratio: 3, gain: 0.07, type: 'triangle', detune: -4 },
-      { ratio: 4.2, gain: 0.035, type: 'sine', detune: 2 },
-    ],
-    release: 0.42,
-    velocity: 0.82,
-  },
-  'retro-saw-synth': {
-    tone: 'retro-saw-synth',
-    engine: 'polysynth',
-    instrumentType: 'synthesized',
-    layerGain: 0.72,
-    type: 'sawtooth',
-    dur: 2.4,
-    atk: 0.045,
-    dec: 0.22,
-    sus: 0.54,
-    pk: 0.42,
-    flt: true,
-    fltStartMult: 7.6,
-    fltEndMult: 2.2,
-    fltDec: 0.28,
-    harmonics: [
-      { ratio: 2, gain: 0.07, type: 'square', detune: -5 },
-      { ratio: 3, gain: 0.035, type: 'sawtooth', detune: 4 },
-    ],
-    vibratoDepth: 5,
-    vibratoRate: 5.2,
-    vibratoDelay: 0.18,
-    release: 0.32,
-    velocity: 0.76,
-  },
-  'cozy-triangle-lead': {
-    tone: 'cozy-triangle-lead',
-    engine: 'polysynth',
-    instrumentType: 'synthesized',
-    layerGain: 0.82,
-    type: 'triangle',
-    dur: 3.2,
-    atk: 0.09,
-    dec: 0.36,
-    sus: 0.62,
-    pk: 0.46,
-    flt: true,
-    fltStartMult: 4.2,
-    fltEndMult: 1.7,
-    fltDec: 0.5,
-    harmonics: [
-      { ratio: 2, gain: 0.09, type: 'sine', detune: 2 },
-      { ratio: 3, gain: 0.035, type: 'triangle', detune: -3 },
-    ],
-    release: 0.52,
-    velocity: 0.8,
-  },
-  'breath-flute': {
-    tone: 'breath-flute',
-    instrumentType: 'synthesized',
-    layerGain: 0.78,
-    type: 'sine',
-    dur: 2.6,
-    atk: 0.08,
-    dec: 0.28,
-    sus: 0.8,
-    pk: 0.36,
-    flt: false,
-    nBufKey: 'breathNoise',
-    nDur: 0.8,
-    nVol: 0.034,
-    vibratoDepth: 3.2,
-    vibratoRate: 5.4,
-    vibratoDelay: 0.18,
-    release: 0.34,
-    velocity: 0.78,
-  },
-  'wind-lyre-long': {
-    tone: 'wind-lyre-long',
-    instrumentType: 'synthesized',
-    layerGain: 0.72,
-    type: 'sawtooth',
-    dur: 4,
-    atk: 0.015,
-    dec: 0.6,
-    sus: 0.12,
-    pk: 0.44,
-    flt: true,
-    fltStartMult: 6,
-    fltEndMult: 1.2,
-    fltDec: 0.6,
-    nBufKey: 'shortNoise',
-    nDur: 0.05,
-    nVol: 0.095,
-    release: 0.9,
-    velocity: 0.84,
-  },
-  'wind-lyre-short': {
-    tone: 'wind-lyre-short',
-    instrumentType: 'synthesized',
-    layerGain: 0.72,
-    type: 'sawtooth',
-    dur: 0.7,
-    atk: 0.015,
-    dec: 0.1,
-    sus: 0.001,
-    pk: 0.42,
-    flt: true,
-    fltStartMult: 6,
-    fltEndMult: 1.2,
-    fltDec: 0.6,
-    nBufKey: 'shortNoise',
-    nDur: 0.05,
-    nVol: 0.095,
-    release: 0.07,
-    velocity: 0.86,
-  },
-  classic: {
-    tone: 'classic',
-    layerGain: 0.85,
-    type: 'triangle',
-    atk: 0.015,
-    dec: 0.1,
-    sus: 0.001,
-    pk: 0.4,
-    flt: false,
-    nBufKey: 'shortNoise',
-    nDur: 0.015,
-    nVol: 0.15,
-    release: 0.08,
-    velocity: 0.85,
-  },
-};
-
-const DYNAMIC_TONE_OVERRIDES = {
-  classic: (baseDuration) => ({
-    dur: Math.max(baseDuration * 1.5, 0.6),
-  }),
 };
 
 const VALID_OSCILLATOR_TYPES = new Set(['sine', 'square', 'sawtooth', 'triangle']);
@@ -525,15 +111,21 @@ const SAMPLE_LIBRARY_CONFIG = {
     source: 'direct',
     baseUrl: 'https://oramics.github.io/sampled/DRUMS/pearl-master-studio/samples/',
     samples: [
-      { noteName: 'C2', url: 'kick-01.wav' },
-      { noteName: 'D2', url: 'snare-01.wav' },
-      { noteName: 'E2', url: 'hihat-closed.wav' },
-      { noteName: 'F2', url: 'hihat-open.wav' },
-      { noteName: 'G2', url: 'tom-01.wav' },
-      { noteName: 'A2', url: 'tom-02.wav' },
-      { noteName: 'B2', url: 'tom-03.wav' },
-      { noteName: 'C3', url: 'ride-01.wav' },
-      { noteName: 'D3', url: 'crash-01.wav' },
+      { noteName: 'B1', midi: 35, url: 'kick-01.wav' },
+      { noteName: 'C2', midi: 36, url: 'kick-01.wav' },
+      { noteName: 'D2', midi: 38, url: 'snare-01.wav' },
+      { noteName: 'E2', midi: 40, url: 'snare-01.wav' },
+      { noteName: 'F2', midi: 41, url: 'tom-03.wav' },
+      { noteName: 'F#2', midi: 42, url: 'hihat-closed.wav' },
+      { noteName: 'G2', midi: 43, url: 'tom-02.wav' },
+      { noteName: 'G#2', midi: 44, url: 'hihat-closed.wav' },
+      { noteName: 'A2', midi: 45, url: 'tom-02.wav' },
+      { noteName: 'A#2', midi: 46, url: 'hihat-open.wav' },
+      { noteName: 'B2', midi: 47, url: 'tom-01.wav' },
+      { noteName: 'C3', midi: 48, url: 'tom-01.wav' },
+      { noteName: 'C#3', midi: 49, url: 'crash-01.wav' },
+      { noteName: 'D3', midi: 50, url: 'tom-01.wav' },
+      { noteName: 'D#3', midi: 51, url: 'ride-01.wav' },
     ],
   },
 };
@@ -918,6 +510,17 @@ export class AudioEngine {
     this.tonePolySynths = new Map();
     this.toneContext = null;
     this.instrumentAdapters = new Map();
+    this.sourcePreference = 'auto';
+  }
+
+  setSourcePreference(preference = 'auto') {
+    const allowed = new Set(['auto', 'sampled', 'synthesized']);
+    this.sourcePreference = allowed.has(preference) ? preference : 'auto';
+    return this.sourcePreference;
+  }
+
+  getSourcePreference() {
+    return this.sourcePreference || 'auto';
   }
 
   init() {
@@ -992,6 +595,10 @@ export class AudioEngine {
 
   async prepareTone(tone, playback = {}) {
     const context = this.init();
+    const effectivePreference = playback?.sourcePreference ?? this.sourcePreference ?? 'auto';
+    if (effectivePreference === 'synthesized') {
+      return context;
+    }
     const requestedToneNames = this.normalizeToneList(tone);
     const toneNames = [...new Set([
       ...requestedToneNames,
@@ -1060,6 +667,78 @@ export class AudioEngine {
       this.reverbWetGain.gain.cancelScheduledValues(now);
       this.reverbWetGain.gain.setTargetAtTime(nextValue, now, enabled ? 0.12 : 0.06);
     } catch {}
+  }
+
+  getToneLoadStatus(tone, playback = {}) {
+    const effectivePreference = playback?.sourcePreference ?? this.sourcePreference ?? 'auto';
+    if (effectivePreference === 'synthesized') {
+      return 'synthesized';
+    }
+    const toneNames = this.normalizeToneList(tone);
+    const statuses = toneNames.map((toneName) => {
+      const definition = getInstrumentDefinition(toneName);
+      const preset = this.getTonePreset(toneName);
+      if (definition?.type === 'synthesized' || preset?.engine === 'polysynth' || !preset?.sampleSet) {
+        return 'synthesized';
+      }
+      const sampleSetId = preset.sampleSet;
+      if (this.toneSamplers.get(sampleSetId)?.loaded || this.sampleSets.has(sampleSetId)) {
+        return 'ready';
+      }
+      if (this.toneSamplerLoads.has(sampleSetId) || this.sampleSetLoads.has(sampleSetId)) {
+        return 'loading';
+      }
+      return 'idle';
+    });
+    if (statuses.includes('loading')) return 'loading';
+    if (statuses.every((s) => s === 'synthesized')) return 'synthesized';
+    if (statuses.some((s) => s === 'ready')) return 'ready';
+    return 'idle';
+  }
+
+  async previewTone(tone, options = {}) {
+    const context = await this.resume();
+    const targetTone = tone || DEFAULT_RENDER_CONFIG.tone;
+    const toneNames = this.normalizeToneList(targetTone);
+    const primaryDef = getInstrumentDefinition(toneNames[0]);
+    const defaultNote = options.noteName || primaryDef?.defaultTestNote || 'C4';
+    const midi = noteNameToMidi(defaultNote) ?? 60;
+    const freq = Number(options.frequency) || midiToFrequency(midi);
+    const sourcePreference = options.sourcePreference ?? this.sourcePreference ?? 'auto';
+
+    if (sourcePreference !== 'synthesized') {
+      await this.prepareTone(targetTone, {
+        sourcePreference,
+        ...(options.sampleSet ? { midiOriginalSampleSets: [options.sampleSet] } : {}),
+      }).catch(() => null);
+    }
+
+    const now = context.currentTime + 0.01;
+    const isDrums = toneNames.includes('drums') || toneNames.includes('acoustic-drums') || options.sampleSet === 'pearl-acoustic-drums';
+    if (isDrums) {
+      const drumNotes = [36, 42, 38];
+      drumNotes.forEach((drumMidi, idx) => {
+        this.scheduleNote(midiToFrequency(drumMidi), now + idx * 0.12, 0.18, {
+          tone: targetTone,
+          ...(options.sampleSet ? { engine: 'sampler', sampleSet: options.sampleSet } : {}),
+          sourcePreference,
+          outputGain: options.outputGain ?? 0.65,
+          reverb: options.reverb ?? true,
+          velocity: 0.88,
+        });
+      });
+      return true;
+    }
+
+    this.scheduleNote(freq, now, options.duration ?? 0.42, {
+      tone: targetTone,
+      ...(options.sampleSet ? { engine: 'sampler', sampleSet: options.sampleSet } : {}),
+      sourcePreference,
+      outputGain: options.outputGain ?? 0.65,
+      reverb: options.reverb ?? true,
+      velocity: 0.88,
+    });
+    return true;
   }
 
   scheduleNote(freq, absoluteTime, duration, noteConfig = {}) {
@@ -1953,6 +1632,11 @@ export class AudioEngine {
       ...normalized,
       tone: toneName,
     };
+
+    const effectivePreference = normalized.sourcePreference ?? this.sourcePreference ?? 'auto';
+    if (effectivePreference === 'synthesized' && resolved.engine === 'sampler') {
+      resolved.engine = 'synth';
+    }
 
     const density = Math.max(Number(normalized.density ?? normalized.simultaneousNotes) || 1, 1);
     resolved.denseGainScale = clamp(1 / Math.sqrt(density), DENSE_NOTE_GAIN_FLOOR, 1);

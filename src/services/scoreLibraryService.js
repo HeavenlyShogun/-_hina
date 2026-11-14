@@ -186,14 +186,32 @@ async function writeCachedScore(slug, manifestItem, score) {
 }
 
 /**
- * Resolves the URL used to download the slim score payload.
+ * Builds the static fallback URL for a built-in score item.
  *
  * @param {object} manifestItem - Score metadata from the manifest.
- * @returns {string}
+ * @returns {string|null}
+ */
+function resolveStaticFallbackUrl(manifestItem = {}) {
+  const baseUrl = import.meta.env?.BASE_URL ?? '/';
+  if (manifestItem.localPath) {
+    return `${baseUrl}${String(manifestItem.localPath).replace(/^\//, '')}`;
+  }
+  if (manifestItem.filename) {
+    return `${baseUrl}score-library/slim-json/${String(manifestItem.filename).replace(/^\//, '')}`;
+  }
+  return null;
+}
+
+/**
+ * Resolves the primary URL used to download the slim score payload.
+ *
+ * @param {object} manifestItem - Score metadata from the manifest.
+ * @returns {Promise<string>}
  */
 async function resolveScoreUrl(manifestItem = {}) {
+  const baseUrl = import.meta.env?.BASE_URL ?? '/';
   if (manifestItem.localPath) {
-    return `${import.meta.env.BASE_URL}${manifestItem.localPath.replace(/^\//, '')}`;
+    return `${baseUrl}${manifestItem.localPath.replace(/^\//, '')}`;
   }
 
   if (manifestItem.downloadUrl) {
@@ -202,9 +220,16 @@ async function resolveScoreUrl(manifestItem = {}) {
 
   if (manifestItem.storagePath) {
     const firebaseContext = await getFirebaseContext();
-    return firebaseContext.getDownloadURL(
-      firebaseContext.storageRef(firebaseContext.storage, manifestItem.storagePath),
-    );
+    if (firebaseContext?.getDownloadURL && firebaseContext?.storageRef && firebaseContext?.storage) {
+      return firebaseContext.getDownloadURL(
+        firebaseContext.storageRef(firebaseContext.storage, manifestItem.storagePath),
+      );
+    }
+  }
+
+  const staticFallback = resolveStaticFallbackUrl(manifestItem);
+  if (staticFallback) {
+    return staticFallback;
   }
 
   throw new Error(`Manifest item "${manifestItem.slug ?? 'unknown'}" does not include a loadable score path.`);
@@ -224,7 +249,8 @@ export async function loadLibraryManifest() {
     return manifestPromise;
   }
 
-  manifestPromise = fetchJson(`${import.meta.env.BASE_URL}score-library-manifest.json`)
+  const baseUrl = import.meta.env?.BASE_URL ?? '/';
+  manifestPromise = fetchJson(`${baseUrl}score-library-manifest.json`)
     .then((manifest) => {
       manifestCache = manifest;
       return manifest;
@@ -238,7 +264,7 @@ export async function loadLibraryManifest() {
 }
 
 /**
- * Loads a slim score by slug using CacheStorage first, then the manifest localPath.
+ * Loads a slim score by slug using CacheStorage first, then primary URL with static localPath fallback.
  *
  * @param {string} slug - Score slug to load.
  * @param {object} manifestItem - Matching score metadata from the manifest.
@@ -261,8 +287,22 @@ export async function fetchScoreBySlug(slug, manifestItem) {
       return cachedScore;
     }
 
-    const fetchUrl = await resolveScoreUrl(manifestItem);
-    const score = await fetchJson(fetchUrl, { timeoutMs: DEFAULT_FETCH_TIMEOUT_MS });
+    let score = null;
+    let primaryError = null;
+    let triedUrl = null;
+
+    try {
+      triedUrl = await resolveScoreUrl(manifestItem);
+      score = await fetchJson(triedUrl, { timeoutMs: DEFAULT_FETCH_TIMEOUT_MS });
+    } catch (error) {
+      primaryError = error;
+      const fallbackUrl = resolveStaticFallbackUrl(manifestItem);
+      if (fallbackUrl && fallbackUrl !== triedUrl) {
+        score = await fetchJson(fallbackUrl, { timeoutMs: DEFAULT_FETCH_TIMEOUT_MS });
+      } else {
+        throw primaryError;
+      }
+    }
 
     await writeCachedScore(normalizedSlug, manifestItem, score);
     return score;

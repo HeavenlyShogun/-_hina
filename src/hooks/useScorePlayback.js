@@ -156,6 +156,7 @@ export function useScorePlayback({
       vol: nextAudioConfig?.vol,
       reverb: nextAudioConfig?.reverb,
       globalKeyOffset: nextAudioConfig?.globalKeyOffset,
+      sourcePreference: nextAudioConfig?.sourcePreference ?? 'auto',
       accidentals: overrides.accidentals ?? current.accidentals,
     }));
   }, []);
@@ -177,15 +178,18 @@ export function useScorePlayback({
   }, []);
 
   useEffect(() => {
+    audioEngine.setSourcePreference(audioConfig?.sourcePreference ?? 'auto');
     playbackController.updateSnapshot(buildSnapshot());
     audioEngine.setReverbEnabled(audioConfig?.reverb);
   }, [
     accidentals,
     audioConfig?.globalKeyOffset,
     audioConfig?.reverb,
+    audioConfig?.sourcePreference,
     audioConfig?.tone,
     audioConfig?.vol,
     buildSnapshot,
+    playbackMode,
   ]);
 
   useEffect(() => {
@@ -193,12 +197,14 @@ export function useScorePlayback({
       return;
     }
 
-    audioEngine.prepareTone(audioConfig.tone).catch((error) => {
+    audioEngine.prepareTone(audioConfig.tone, {
+      sourcePreference: audioConfig?.sourcePreference ?? 'auto',
+    }).catch((error) => {
       console.warn(`Failed to prepare tone "${audioConfig.tone}".`, error);
     });
-  }, [audioConfig?.tone]);
+  }, [audioConfig?.sourcePreference, audioConfig?.tone]);
 
-  const loadCurrentScore = useCallback(() => {
+  const computeCurrentFilteredScore = useCallback(() => {
     const current = playbackConfigRef.current;
     const normalizedBpm = Number(current.bpm) || DEFAULT_SCORE_PARAMS.bpm;
     const normalized = normalizeScoreSource(current.score, {
@@ -210,11 +216,48 @@ export function useScorePlayback({
       scaleMode: current.audioConfig?.scaleMode,
     });
     const filtered = applyPlaybackMode(normalized, current.playbackMode, current.audioConfig?.tone, current.instrumentConfig);
-    const { events, maxTime, playback } = filtered;
+    return {
+      events: filtered.events,
+      maxTime: filtered.maxTime,
+      playback: {
+        ...filtered.playback,
+        sourcePreference: current.audioConfig?.sourcePreference ?? 'auto',
+      },
+    };
+  }, []);
 
+  const loadCurrentScore = useCallback(() => {
+    const { events, maxTime, playback } = computeCurrentFilteredScore();
     playbackController.load(events, maxTime, playback);
     return { events, maxTime, playback };
-  }, []);
+  }, [computeCurrentFilteredScore]);
+
+  useEffect(() => {
+    const state = playbackController.getState();
+    if (!state.isPlaying && !state.isPaused) {
+      return;
+    }
+
+    const { events, maxTime, playback } = computeCurrentFilteredScore();
+    audioEngine.prepareTone(
+      playback?.tone ?? playbackConfigRef.current.audioConfig?.tone,
+      playback,
+    ).catch(() => null);
+    void playbackController.replaceEventsLive(events, maxTime, playback, buildSnapshot());
+  }, [
+    audioConfig?.globalKeyOffset,
+    audioConfig?.scaleMode,
+    audioConfig?.sourcePreference,
+    audioConfig?.tone,
+    bpm,
+    buildSnapshot,
+    charResolution,
+    computeCurrentFilteredScore,
+    instrumentConfig,
+    playbackMode,
+    timeSigDen,
+    timeSigNum,
+  ]);
 
   const loadProvidedScore = useCallback((source) => {
     const normalizedBpm = Number(source?.bpm) || DEFAULT_SCORE_PARAMS.bpm;
@@ -503,53 +546,111 @@ export function useScorePlayback({
     }
   }, [showToast]);
 
-  const handleKeyActivate = useCallback((keyK) => {
+  const resolveLiveTone = useCallback((current) => {
+    const fallbackTone = current.audioConfig?.tone;
+    if (current.playbackMode === 'band') {
+      const bandEntries = Object.values(current.instrumentConfig?.band ?? {});
+      const hasSolo = bandEntries.some((slot) => slot?.solo && slot?.active !== false);
+      const activeTones = bandEntries
+        .filter((slot) => slot?.active !== false && (!hasSolo || slot?.solo))
+        .map((slot) => slot?.tone)
+        .filter((toneId) => toneId && toneId !== 'midi-original');
+      if (activeTones.length > 0) {
+        return Array.from(new Set(activeTones));
+      }
+    } else if (current.playbackMode === 'orchestra') {
+      const orchEntries = Object.values(current.instrumentConfig?.orchestra ?? {});
+      const hasSolo = orchEntries.some((track) => track?.solo && track?.active !== false);
+      const activeTones = orchEntries
+        .filter((track) => track?.active !== false && (!hasSolo || track?.solo))
+        .map((track) => track?.tone)
+        .filter((toneId) => toneId && toneId !== 'midi-original');
+      if (activeTones.length > 0) {
+        return Array.from(new Set(activeTones));
+      }
+    }
+    return fallbackTone;
+  }, []);
+
+  const handleKeyActivate = useCallback((keyK, meta = {}) => {
     const activate = async () => {
       const info = KEY_INFO_MAP[keyK];
       const current = playbackConfigRef.current;
-      const semitoneOffset =
-        Number(current.audioConfig?.globalKeyOffset || 0) + (current.accidentals?.[keyK] ? 1 : 0);
-      const frequency = info ? transposeFrequency(info.f, semitoneOffset) : null;
+      const globalOffset = Number(current.audioConfig?.globalKeyOffset || 0);
+      const keyAccidental = current.accidentals?.[keyK] ? 1 : 0;
+      const explicitFrequency = Number(meta?.frequency);
+      const frequency = Number.isFinite(explicitFrequency) && explicitFrequency > 0
+        ? transposeFrequency(explicitFrequency, globalOffset)
+        : (info ? transposeFrequency(info.f, globalOffset + keyAccidental) : null);
 
-      const activeVoice = activeLiveVoicesRef.current.get(keyK);
+      const voiceKey = String(meta?.voiceId || keyK);
+      const activeVoice = activeLiveVoicesRef.current.get(voiceKey);
       if (activeVoice?.releaseTimer) {
         window.clearTimeout(activeVoice.releaseTimer);
-        activeLiveVoicesRef.current.delete(keyK);
-        audioEngine.releaseLiveVoice(activeVoice.voice ?? keyK, LIVE_NOTE_RELEASE_SEC);
+        activeLiveVoicesRef.current.delete(voiceKey);
+        audioEngine.releaseLiveVoice(activeVoice.voice ?? voiceKey, LIVE_NOTE_RELEASE_SEC);
       }
 
-      if (info && frequency && !activeLiveVoicesRef.current.has(keyK)) {
+      const resolvedTone = meta?.tone ?? resolveLiveTone(current);
+      const resolvedVelocity = Number.isFinite(Number(meta?.velocity))
+        ? Math.min(1, Math.max(0.05, Number(meta.velocity)))
+        : 0.9;
+
+      if (frequency && !activeLiveVoicesRef.current.has(voiceKey)) {
         await audioEngine.resume();
-        audioEngine.prepareTone(current.audioConfig?.tone).catch((error) => {
-          console.warn(`Failed to preload tone "${current.audioConfig?.tone}".`, error);
+        audioEngine.prepareTone(resolvedTone, {
+          sourcePreference: current.audioConfig?.sourcePreference ?? 'auto',
+        }).catch((error) => {
+          console.warn(`Failed to preload tone "${resolvedTone}".`, error);
         });
         const voice = audioEngine.playLiveNote(frequency, {
-          tone: current.audioConfig?.tone,
+          tone: resolvedTone,
+          sourcePreference: current.audioConfig?.sourcePreference ?? 'auto',
           outputGain: current.audioConfig?.vol,
           reverb: current.audioConfig?.reverb,
-          velocity: 0.9,
-          voiceId: keyK,
+          velocity: resolvedVelocity,
+          voiceId: voiceKey,
         });
 
         if (voice) {
-          activeLiveVoicesRef.current.set(keyK, {
+          activeLiveVoicesRef.current.set(voiceKey, {
             voice,
+            key: keyK,
+            voiceKey,
             startedAt: audioEngine.getCurrentTime(),
             releaseTimer: null,
           });
         }
       }
 
-      onKeyVisualAttack(keyK, { source: 'manual' });
+      if (keyK) {
+        onKeyVisualAttack(keyK, {
+          source: meta?.source ?? 'manual',
+          ...meta,
+        });
+      }
     };
 
     void activate();
-  }, [onKeyVisualAttack]);
+  }, [onKeyVisualAttack, resolveLiveTone]);
 
-  const handleKeyDeactivate = useCallback((keyK) => {
-    const activeVoice = activeLiveVoicesRef.current.get(keyK);
+  const handleKeyDeactivate = useCallback((keyK, meta = {}) => {
+    const voiceKey = String(meta?.voiceId || keyK);
+    const activeVoice = activeLiveVoicesRef.current.get(voiceKey);
+
+    const hasOtherActiveVoiceForKey = (targetKey) => {
+      for (const [id, entry] of activeLiveVoicesRef.current.entries()) {
+        if (id !== voiceKey && entry?.key === targetKey && !entry?.releaseTimer) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     if (!activeVoice) {
-      onKeyVisualRelease(keyK);
+      if (keyK && !hasOtherActiveVoiceForKey(keyK)) {
+        onKeyVisualRelease(keyK);
+      }
       return;
     }
 
@@ -558,14 +659,17 @@ export function useScorePlayback({
     const releaseAfterMs = Math.max((LIVE_NOTE_MIN_HOLD_SEC - elapsed) * 1000, 0);
 
     const release = () => {
-      const latestVoice = activeLiveVoicesRef.current.get(keyK);
+      const latestVoice = activeLiveVoicesRef.current.get(voiceKey);
       if (latestVoice !== activeVoice) {
         return;
       }
 
-      activeLiveVoicesRef.current.delete(keyK);
-      audioEngine.releaseLiveVoice(activeVoice.voice ?? keyK, LIVE_NOTE_RELEASE_SEC);
-      onKeyVisualRelease(keyK);
+      activeLiveVoicesRef.current.delete(voiceKey);
+      audioEngine.releaseLiveVoice(activeVoice.voice ?? voiceKey, LIVE_NOTE_RELEASE_SEC);
+      const targetKey = activeVoice.key ?? keyK;
+      if (targetKey && !hasOtherActiveVoiceForKey(targetKey)) {
+        onKeyVisualRelease(targetKey);
+      }
     };
 
     if (releaseAfterMs > 0) {

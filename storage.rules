@@ -19,7 +19,7 @@ service firebase.storage {
       allow read: if isOwner(userId);
       allow delete: if isOwner(userId);
       allow create, update: if isOwner(userId)
-        && fileName == 'score.json'
+        && (fileName == 'score.json' || fileName.matches('^score-[A-Za-z0-9._-]+\\.json$'))
         && request.resource.contentType.matches('application/json(; charset=utf-8)?')
         && request.resource.size > 0
         && request.resource.size <= 20 * 1024 * 1024;

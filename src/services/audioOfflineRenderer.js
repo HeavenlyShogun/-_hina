@@ -1,8 +1,12 @@
 import { DEFAULT_SCORE_PARAMS, KEY_INFO_MAP } from '../constants/music';
+import { TONE_PRESETS } from '../constants/tonePresets';
 import { normalizeScoreSource } from '../utils/score';
+import { applyPlaybackMode } from '../utils/scoreModeFilter';
+import { downloadEsp32SongTxt, exportScoreToEsp32SongTxt } from '../utils/esp32SongExporter';
 
-const TAIL_SECONDS = 1.2;
+const TAIL_SECONDS = 1.6;
 const MIN_DURATION_SECONDS = 0.08;
+const VALID_OSC_TYPES = new Set(['sine', 'square', 'sawtooth', 'triangle']);
 
 function getOfflineAudioContext(duration, sampleRate) {
   const OfflineContext = window.OfflineAudioContext ?? window.webkitOfflineAudioContext;
@@ -55,34 +59,108 @@ function ticksToSeconds(tick, tempo) {
   return seconds;
 }
 
-function schedulePluckedNote(context, destination, event, options) {
+function createReverbImpulseBuffer(context, durationSeconds = 1.6, decay = 2.4) {
+  const sampleRate = context.sampleRate;
+  const length = Math.max(1, Math.floor(sampleRate * durationSeconds));
+  const impulse = context.createBuffer(2, length, sampleRate);
+  for (let channel = 0; channel < 2; channel += 1) {
+    const data = impulse.getChannelData(channel);
+    let seed = 1337 + channel * 997;
+    for (let i = 0; i < length; i += 1) {
+      seed = (seed * 16807) % 2147483647;
+      const white = (seed / 1073741823.5) - 1;
+      data[i] = white * ((1 - i / length) ** decay);
+    }
+  }
+  return impulse;
+}
+
+function resolveTonePreset(toneName) {
+  if (toneName && TONE_PRESETS[toneName]) {
+    return TONE_PRESETS[toneName];
+  }
+  return TONE_PRESETS.piano;
+}
+
+function scheduleSynthesizedNote(context, destination, event, options) {
   const frequency = frequencyForEvent(event, options.globalKeyOffset, options.accidentals);
   if (!frequency) return;
+
+  const preset = resolveTonePreset(event?.tone || options.tone);
   const start = Math.max(Number(event.time) || 0, 0);
-  const duration = Math.max(Number(event.playDurationSec ?? event.durationSec) || 0, MIN_DURATION_SECONDS);
-  const stopAt = start + duration + 0.08;
-  const velocity = Math.min(1, Math.max(0.04, Number(event.v) || 0.85));
-  const gain = context.createGain();
-  const oscillator = context.createOscillator();
-  const harmonic = context.createOscillator();
-  const harmonicGain = context.createGain();
-  const releaseStart = Math.max(start + 0.025, start + duration * 0.72);
-  oscillator.type = 'triangle';
-  oscillator.frequency.setValueAtTime(frequency, start);
-  harmonic.type = 'sine';
-  harmonic.frequency.setValueAtTime(frequency * 2, start);
-  harmonicGain.gain.setValueAtTime(0.18, start);
-  harmonicGain.gain.exponentialRampToValueAtTime(0.0001, Math.min(start + 0.35, stopAt));
-  gain.gain.setValueAtTime(0.0001, start);
-  gain.gain.exponentialRampToValueAtTime(0.19 * velocity, start + 0.008);
-  gain.gain.exponentialRampToValueAtTime(Math.max(0.012 * velocity, 0.0001), releaseStart);
-  gain.gain.exponentialRampToValueAtTime(0.0001, stopAt);
-  oscillator.connect(gain);
-  harmonic.connect(harmonicGain);
-  harmonicGain.connect(gain);
-  gain.connect(destination);
-  oscillator.start(start); harmonic.start(start);
-  oscillator.stop(stopAt); harmonic.stop(stopAt);
+  const rawDuration = Math.max(Number(event.playDurationSec ?? event.durationSec) || 0, MIN_DURATION_SECONDS);
+  const attack = Math.max(0.002, Number(preset?.atk) || 0.008);
+  const decay = Math.max(0.04, Number(preset?.dec) || 0.24);
+  const sustain = Math.max(0.001, Math.min(1, Number(preset?.sus) ?? 0.55));
+  const release = Math.max(0.06, Math.min(1.2, Number(preset?.release) || 0.24));
+  const peakScale = Math.max(0.15, Math.min(1, Number(preset?.pk) || 0.72));
+  const layerGain = Math.max(0.15, Math.min(1, Number(preset?.layerGain) || 0.85));
+  const velocity = Math.min(1, Math.max(0.04, Number(event.v ?? preset?.velocity) || 0.85));
+  const channelGain = event?.channelGain !== undefined && Number.isFinite(Number(event.channelGain))
+    ? Math.max(0, Math.min(1, Number(event.channelGain)))
+    : 1;
+  if (channelGain <= 0) return;
+
+  const releaseStart = Math.max(start + attack + 0.015, start + rawDuration);
+  const stopAt = releaseStart + release;
+  const peakGain = Math.max(0.001, 0.22 * velocity * peakScale * layerGain * channelGain);
+  const sustainGain = Math.max(0.0002, peakGain * sustain);
+
+  const voiceGain = context.createGain();
+  voiceGain.gain.setValueAtTime(0.0001, start);
+  voiceGain.gain.exponentialRampToValueAtTime(peakGain, start + attack);
+  voiceGain.gain.exponentialRampToValueAtTime(sustainGain, Math.min(releaseStart, start + attack + decay));
+  voiceGain.gain.setValueAtTime(sustainGain, releaseStart);
+  voiceGain.gain.exponentialRampToValueAtTime(0.0001, stopAt);
+
+  let voiceOutput = voiceGain;
+  if (preset?.flt && typeof context.createBiquadFilter === 'function') {
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    const startMult = Math.max(1.5, Number(preset.fltStartMult) || 6);
+    const endMult = Math.max(1, Number(preset.fltEndMult) || 2.2);
+    const fltDec = Math.max(0.08, Number(preset.fltDec) || 0.35);
+    const startFreq = Math.min(18000, Math.max(220, frequency * startMult));
+    const endFreq = Math.min(16000, Math.max(180, frequency * endMult));
+    filter.frequency.setValueAtTime(startFreq, start);
+    filter.frequency.exponentialRampToValueAtTime(endFreq, start + fltDec);
+    voiceGain.connect(filter);
+    voiceOutput = filter;
+  }
+
+  voiceOutput.connect(destination);
+
+  const oscType = VALID_OSC_TYPES.has(preset?.type) ? preset.type : 'triangle';
+  const fundamental = context.createOscillator();
+  fundamental.type = oscType;
+  fundamental.frequency.setValueAtTime(frequency, start);
+  fundamental.connect(voiceGain);
+  fundamental.start(start);
+  fundamental.stop(stopAt);
+
+  const harmonics = Array.isArray(preset?.harmonics) && preset.harmonics.length > 0
+    ? preset.harmonics
+    : [{ ratio: 2, gain: 0.18, type: 'sine', detune: 0 }];
+
+  harmonics.forEach((harmonicSpec) => {
+    const ratio = Number(harmonicSpec?.ratio) || 2;
+    const harmFreq = frequency * ratio;
+    if (harmFreq >= (context.sampleRate / 2) * 0.92) return;
+    const harmonicOsc = context.createOscillator();
+    const harmonicGain = context.createGain();
+    harmonicOsc.type = VALID_OSC_TYPES.has(harmonicSpec?.type) ? harmonicSpec.type : 'sine';
+    harmonicOsc.frequency.setValueAtTime(harmFreq, start);
+    if (Number.isFinite(Number(harmonicSpec?.detune)) && harmonicOsc.detune) {
+      harmonicOsc.detune.setValueAtTime(Number(harmonicSpec.detune), start);
+    }
+    const initialHarmonicGain = Math.max(0.001, Math.min(0.6, Number(harmonicSpec?.gain) || 0.15));
+    harmonicGain.gain.setValueAtTime(initialHarmonicGain, start);
+    harmonicGain.gain.exponentialRampToValueAtTime(0.0001, Math.min(start + Math.max(0.25, decay * 1.4), stopAt));
+    harmonicOsc.connect(harmonicGain);
+    harmonicGain.connect(voiceGain);
+    harmonicOsc.start(start);
+    harmonicOsc.stop(stopAt);
+  });
 }
 
 function audioBufferToWav(buffer) {
@@ -113,15 +191,30 @@ function audioBufferToWav(buffer) {
 /** Render the supplied score with browser-native synthesis and return a WAV Blob. */
 export async function renderScoreToWav(score, options = {}) {
   if (typeof window === 'undefined') throw new Error('WAV rendering is only available in a browser.');
-  const normalized = normalizeScoreSource(score, {
+  const baseNormalized = normalizeScoreSource(score, {
     bpm: options.bpm ?? DEFAULT_SCORE_PARAMS.bpm,
     timeSigNum: options.timeSigNum ?? DEFAULT_SCORE_PARAMS.timeSigNum,
     timeSigDen: options.timeSigDen ?? DEFAULT_SCORE_PARAMS.timeSigDen,
     charResolution: options.charResolution ?? DEFAULT_SCORE_PARAMS.charResolution,
     globalKeyOffset: options.globalKeyOffset ?? DEFAULT_SCORE_PARAMS.globalKeyOffset,
   });
+  const normalized = options.playbackMode
+    ? applyPlaybackMode(
+      baseNormalized,
+      options.playbackMode,
+      options.tone ?? baseNormalized.playback?.tone ?? DEFAULT_SCORE_PARAMS.tone,
+      options.instrumentConfig,
+    )
+    : baseNormalized;
   const tempo = createTempoMap(normalized.playback);
-  const events = normalized.events.filter((event) => !event.isRest);
+  const events = normalized.events.filter((event) => (
+    !event?.isRest
+    && (
+      options.includePercussion === true
+      || (!event?.isPercussion && Number(event?.channel) !== 9 && Number(event?.channel) !== 10)
+    )
+    && (event?.channelGain === undefined || Number(event.channelGain) > 0)
+  ));
   if (!events.length) throw new Error('The current score has no playable notes.');
   const endTime = events.reduce((end, event) => {
     const start = ticksToSeconds(event.startTick ?? event.tick, tempo);
@@ -137,7 +230,31 @@ export async function renderScoreToWav(score, options = {}) {
   const master = context.createGain();
   master.gain.value = Math.min(1, Math.max(0.05, Number(options.gain) || 0.72));
   master.connect(context.destination);
-  events.forEach((event) => schedulePluckedNote(context, master, event, options));
+
+  const dryBus = context.createGain();
+  dryBus.gain.value = 1;
+  dryBus.connect(master);
+
+  const useReverb = options.reverb ?? normalized.playback?.reverb ?? false;
+  if (useReverb && typeof context.createConvolver === 'function') {
+    try {
+      const convolver = context.createConvolver();
+      convolver.buffer = createReverbImpulseBuffer(context);
+      const wetGain = context.createGain();
+      wetGain.gain.value = 0.24;
+      dryBus.connect(convolver);
+      convolver.connect(wetGain);
+      wetGain.connect(master);
+    } catch {
+      // Fallback to dry signal if ConvolverNode is unsupported in test mocks.
+    }
+  }
+
+  const effectiveOptions = {
+    ...options,
+    tone: options.tone ?? normalized.playback?.tone ?? DEFAULT_SCORE_PARAMS.tone,
+  };
+  events.forEach((event) => scheduleSynthesizedNote(context, dryBus, event, effectiveOptions));
   return audioBufferToWav(await context.startRendering());
 }
 
@@ -150,3 +267,6 @@ export async function downloadTrack01Wav(score, options = {}) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   return blob;
 }
+
+export { downloadEsp32SongTxt, exportScoreToEsp32SongTxt };
+

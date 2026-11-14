@@ -6,7 +6,11 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
  * Track tuples preserve the legacy first five fields, then append sourceTrackIndex and programChanges.
  */
 export function midiBytesToSlim(input, options = {}) {
-  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const bytes = input instanceof Uint8Array
+    ? input
+    : ArrayBuffer.isView(input)
+      ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+      : new Uint8Array(input);
   const raw = parseMidi(bytes);
   const ppq = Math.max(1, Number(raw.header.ticksPerBeat) || 480);
   const tracks = [];
@@ -25,14 +29,22 @@ export function midiBytesToSlim(input, options = {}) {
     const completed = [];
     events.forEach((event, order) => {
       tick += Number(event.deltaTime) || 0;
-      if (sourceTrackIndex === 0 && ['setTempo', 'timeSignature', 'keySignature', 'text', 'marker', 'cuePoint'].includes(event.type)) {
+      if (sourceTrackIndex === 0 && ['keySignature', 'text', 'marker', 'cuePoint'].includes(event.type)) {
         globalEvents.push({ ...event, tick, order });
       }
       if (event.type === 'setTempo' && Number(event.microsecondsPerBeat) > 0) {
-        tempos.push({ startTick: tick, bpm: 60000000 / Number(event.microsecondsPerBeat) });
+        tempos.push({
+          startTick: tick,
+          bpm: 60000000 / Number(event.microsecondsPerBeat),
+          microsecondsPerBeat: Number(event.microsecondsPerBeat),
+          order,
+        });
       }
       if (event.type === 'timeSignature') {
-        timeSignatures.push([tick, Number(event.numerator) || 4, 2 ** (Number(event.denominator) || 2)]);
+        // NOTE: `midi-file` parseMidi() already converts the raw SMF exponent via Math.pow(2, raw)
+        // into the actual denominator (e.g. 4, 8), and writeMidi() applies Math.log2(denominator).
+        // Never apply 2 ** event.denominator here, or 4/4 becomes 4/16.
+        timeSignatures.push([tick, Number(event.numerator) || 4, Number(event.denominator) || 4, order]);
       }
       if (event.type === 'trackName') { name = event.text || ''; sourceTrackNames[sourceTrackIndex] = { text: name, order }; }
       const channel = Number(event.channel ?? 0);
@@ -62,10 +74,39 @@ export function midiBytesToSlim(input, options = {}) {
       if (!byProgram.has(note.programNumber)) byProgram.set(note.programNumber, []);
       byProgram.get(note.programNumber).push(note);
     });
+    if (!completed.length && changes.length) {
+      changes.forEach((change) => {
+        if (!channels.has(change.channel)) channels.set(change.channel, new Map());
+        const byProgram = channels.get(change.channel);
+        byProgram.clear();
+        byProgram.set(change.programNumber, []);
+      });
+    }
+    const isConductorOnlyTrack = sourceTrackIndex === 0
+      && raw.tracks.length > 1
+      && !completed.length
+      && !changes.length
+      && events.some((event) => ['setTempo', 'timeSignature', 'keySignature'].includes(event.type));
+    if (!completed.length && !changes.length && !isConductorOnlyTrack) {
+      const baseName = name || `Track ${sourceTrackIndex + 1}`;
+      tracks.push([
+        baseName,
+        0,
+        'program-0',
+        null,
+        null,
+        sourceTrackIndex,
+        [],
+      ]);
+    }
     for (const [channel, byProgram] of channels) {
+      let programIndex = 0;
       for (const [programNumber, channelNotes] of byProgram) {
         const trackIndex = tracks.length;
-        tracks.push([name || `Track ${sourceTrackIndex + 1}`, channel, `program-${programNumber}`, programNumber, null,
+        const baseName = name || `Track ${sourceTrackIndex + 1}`;
+        const trackName = programIndex > 0 ? `${baseName} [${programNumber}]` : baseName;
+        programIndex += 1;
+        tracks.push([trackName, channel, `program-${programNumber}`, programNumber, null,
           sourceTrackIndex, changes.filter((change) => change.channel === channel)]);
         channelNotes.forEach((note) => notes.push([note.tick, note.duration, note.pitch,
           Number((note.velocity / 127).toFixed(4)), trackIndex, note.order, note.noteOffOrder]));

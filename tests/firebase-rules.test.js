@@ -47,18 +47,53 @@ test('public copy counter accepts exactly one increment with a unique per-user l
   assert.match(service, /copiedAt: ctx\.serverTimestamp\(\)/);
 });
 
-test('Storage writes are owner-scoped, JSON-only, and size-limited', () => {
+test('Storage writes are owner-scoped, support immutable versioned score JSON files, and enforce size limits', () => {
   assert.match(storage, /allow read: if isOwner\(userId\)/);
   assert.match(storage, /allow create, update: if isOwner\(userId\)/);
-  assert.match(storage, /fileName == 'score\.json'/);
+  assert.match(storage, /fileName == 'score\.json' \|\| fileName\.matches\('\^score-\[A-Za-z0-9\._-\]\+\\\\\.json\$'\)/);
   assert.match(storage, /request\.resource\.contentType\.matches\('application\/json\(; charset=utf-8\)\?'\)/);
   assert.match(storage, /request\.resource\.size <= 20 \* 1024 \* 1024/);
-  // Public score JSON is consumed through the download URL persisted in its public summary.
+  assert.match(firestore, /match \/artifacts\/\{appId\}\/users\/\{uid\}\/migrations\/\{migrationId\}/);
+  // Public score JSON is consumed through the validated download URL persisted in its public summary.
   assert.match(service, /downloadUrl: await ctx\.getDownloadURL\(ref\)/);
   assert.match(service, /record\?\.contentStorage\?\.downloadUrl/);
-  assert.match(service, /fetch\(downloadUrl\)/);
+  assert.match(service, /isAllowedStorageDownloadUrl\(downloadUrl\)/);
 });
 
 test('midi-file is declared as a production dependency', () => {
   assert.equal(typeof pkg.dependencies['midi-file'], 'string');
 });
+
+test('validScore and validSummary validate all frontend score fields and allow nullable optional fields', () => {
+  assert.match(firestore, /function optionalTimestamp\(field\)/);
+  assert.match(firestore, /optionalTimestamp\('sharedAt'\)/);
+  assert.match(firestore, /optionalString\('sourceFormat',\s*64\)/);
+  assert.match(firestore, /optionalString\('storageFormat',\s*64\)/);
+  assert.match(firestore, /optionalString\('version',\s*32\)/);
+  assert.match(firestore, /optionalString\('playbackMode',\s*32\)/);
+  assert.match(firestore, /optionalMap\('instrumentConfig'\)/);
+  assert.match(firestore, /optionalString\('privateScoreId',\s*300\)/);
+  assert.match(firestore, /optionalString\('migratedFromUid',\s*160\)/);
+  assert.match(firestore, /optionalString\('originalScoreId',\s*300\)/);
+  assert.match(firestore, /request\.resource\.data\[field\] == null/);
+});
+
+test('index.html, robots.txt, and firebase.json allow search indexing and provide OpenGraph + PWA manifest', async () => {
+  const [indexHtml, robotsTxt, firebaseJson, manifestJson] = await Promise.all([
+    readFile(new URL('../index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/robots.txt', import.meta.url), 'utf8'),
+    readFile(new URL('../firebase.json', import.meta.url), 'utf8'),
+    readFile(new URL('../public/manifest.json', import.meta.url), 'utf8').then(JSON.parse),
+  ]);
+
+  assert.doesNotMatch(indexHtml, /noindex/iu);
+  assert.match(indexHtml, /property="og:title"/u);
+  assert.match(indexHtml, /application\/ld\+json/u);
+  assert.match(indexHtml, /rel="manifest"/u);
+  assert.doesNotMatch(robotsTxt, /Disallow:\s*\//iu);
+  assert.match(robotsTxt, /Allow:\s*\//u);
+  assert.doesNotMatch(firebaseJson, /noindex/iu);
+  assert.equal(manifestJson.display, 'standalone');
+  assert.ok(manifestJson.short_name.length <= 12);
+});
+

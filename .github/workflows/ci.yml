@@ -30,5 +30,11 @@ jobs:
         run: npm run test:unit
       - name: Compile and test Firebase rules in emulators
         run: npx firebase emulators:exec --only firestore,storage --project demo-hina-ci "npm run test:rules:emulator"
-      - name: Build production app
+      - name: Build production app (Firebase Hosting)
         run: npm run build
+      - name: Build production app (GitHub Pages)
+        run: npm run build:pages
+      - name: Install Playwright Chromium for E2E smoke tests
+        run: npx playwright install --with-deps chromium
+      - name: Run Playwright E2E smoke tests
+        run: npm run test:e2e

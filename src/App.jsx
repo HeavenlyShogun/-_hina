@@ -10,6 +10,7 @@ import { PlaybackProvider } from './contexts/PlaybackContext';
 import { useCloudScores } from './hooks/useCloudScores';
 import useKeyboardMatcher from './hooks/useKeyboardMatcher';
 import useMidiInput from './hooks/useMidiInput';
+import usePracticeStats from './hooks/usePracticeStats';
 import useScoreLibraryList from './hooks/useScoreLibraryList';
 import { usePlaylistQueue } from './hooks/usePlaylistQueue';
 import { useScorePlayback } from './hooks/useScorePlayback';
@@ -24,7 +25,10 @@ import {
 import { applyScoreRecommendation } from './utils/scoreRecommendations';
 import { normalizeScoreSource } from './utils/score';
 import { scoreJsonToMidiBytes } from './utils/scoreToMidi';
-import { downloadTrack01Wav } from './services/audioOfflineRenderer';
+import { parseMidiToSlim } from './utils/midiToSlim';
+import { convertMusicXmlToSlim } from './utils/musicXmlToSlim';
+import { readMusicXmlFile } from './utils/musicXmlArchive';
+import { downloadEsp32SongTxt, downloadTrack01Wav } from './services/audioOfflineRenderer';
 import playbackController from './services/playbackController';
 import WelcomeGate from './components/WelcomeGate';
 
@@ -255,6 +259,8 @@ function AppContent({
   loadSharedScore,
   shareCloudScore,
   copyPublicScore,
+  linkGoogleAccount,
+  deleteCloudAccount,
   loadScoreSource,
   applySavedScore,
   resetScoreState,
@@ -336,32 +342,6 @@ function AppContent({
       setInstrumentConfig(storedConfig);
     }
   }, [scoreDocument?.content, scoreDocument?.instrumentConfig, scoreDocument?.playbackMode]);
-
-  useEffect(() => {
-    const blockDefault = (event) => {
-      event.preventDefault();
-    };
-    const handleKeyDown = (event) => {
-      const key = event.key?.toLowerCase();
-      const blocked =
-        event.key === 'F12'
-        || (event.ctrlKey && key === 'u')
-        || (event.ctrlKey && event.shiftKey && ['i', 'j', 'c'].includes(key));
-
-      if (blocked) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-
-    document.addEventListener('contextmenu', blockDefault);
-    document.addEventListener('keydown', handleKeyDown, true);
-
-    return () => {
-      document.removeEventListener('contextmenu', blockDefault);
-      document.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, []);
 
   const flushVisualEvents = useCallback(() => {
     visualFlushFrameRef.current = 0;
@@ -622,9 +602,47 @@ function AppContent({
     stopPlayback: stopAll,
   });
 
-  useMidiInput({
+  const [lastJudgement, setLastJudgement] = useState(null);
+  const {
+    practiceStats,
+    recordJudgement,
+    resetStats: resetPracticeStatsCounter,
+  } = usePracticeStats({
+    scoreDocument,
+    playbackState,
+  });
+
+  const handlePracticeJudge = useCallback((judgement) => {
+    recordJudgement(judgement);
+    setLastJudgement(judgement);
+  }, [recordJudgement]);
+
+  const { judgeExternalKey, resetPracticeState } = useKeyboardMatcher({
+    scoreDocument,
+    playbackState,
+    playHotkey,
+    onTogglePlay: playScoreAction,
     onKeyActivate: handleKeyActivate,
     onKeyDeactivate: handleKeyDeactivate,
+    onJudge: handlePracticeJudge,
+  });
+
+  const handleResetPracticeStats = useCallback(() => {
+    resetPracticeStatsCounter();
+    resetPracticeState?.(playbackState?.currentTick ?? 0);
+    setLastJudgement(null);
+  }, [playbackState?.currentTick, resetPracticeState, resetPracticeStatsCounter]);
+
+  const handleMidiKeyActivate = useCallback((key, meta) => {
+    handleKeyActivate(key, meta);
+    judgeExternalKey?.(key);
+  }, [handleKeyActivate, judgeExternalKey]);
+
+  const midiInput = useMidiInput({
+    onKeyActivate: handleMidiKeyActivate,
+    onKeyDeactivate: handleKeyDeactivate,
+    onTransportToggle: playScoreAction,
+    onVolumeChange: audioConfig.setVol,
   });
 
   const handleDownloadTrack01 = useCallback(async () => {
@@ -639,6 +657,10 @@ function AppContent({
         globalKeyOffset: audioConfig.globalKeyOffset,
         accidentals,
         gain: audioConfig.vol,
+        tone: audioConfig.tone,
+        reverb: audioConfig.reverb,
+        playbackMode: performanceMode,
+        instrumentConfig,
       });
       showToast('TRACK01.WAV 已開始下載。', 'success');
     } catch (error) {
@@ -647,21 +669,33 @@ function AppContent({
     } finally {
       setIsRenderingTrack(false);
     }
-  }, [accidentals, audioConfig.globalKeyOffset, audioConfig.vol, bpm, charResolution, isRenderingTrack, playbackScore, showToast, timeSigDen, timeSigNum]);
+  }, [accidentals, audioConfig.globalKeyOffset, audioConfig.reverb, audioConfig.tone, audioConfig.vol, bpm, charResolution, instrumentConfig, isRenderingTrack, performanceMode, playbackScore, showToast, timeSigDen, timeSigNum]);
+
+  const handleDownloadEsp32SongTxt = useCallback(() => {
+    try {
+      downloadEsp32SongTxt(playbackScore, {
+        title: scoreTitle.trim() || scoreDocument.title,
+        bpm,
+        timeSigNum,
+        timeSigDen,
+        charResolution,
+        globalKeyOffset: audioConfig.globalKeyOffset,
+        accidentals,
+        tone: audioConfig.tone,
+        playbackMode: performanceMode,
+        instrumentConfig,
+      });
+      showToast('song.txt (ESP32 SD 卡格式) 已開始下載。', 'success');
+    } catch (error) {
+      console.error('ESP32 song.txt export failed.', error);
+      showToast(error?.message || 'song.txt 匯出失敗', 'error');
+    }
+  }, [accidentals, audioConfig.globalKeyOffset, audioConfig.tone, bpm, charResolution, instrumentConfig, performanceMode, playbackScore, scoreDocument.title, scoreTitle, showToast, timeSigDen, timeSigNum]);
 
   const isUiBusy = isPlaybackBusy || featuredLoadState.isLoading;
   const uiBusyMessage = featuredLoadState.isLoading
     ? featuredLoadState.message
     : playbackBusyMessage;
-
-  useKeyboardMatcher({
-    scoreDocument,
-    playbackState,
-    playHotkey,
-    onTogglePlay: playScoreAction,
-    onKeyActivate: handleKeyActivate,
-    onKeyDeactivate: handleKeyDeactivate,
-  });
 
   const handleToggleSharp = useCallback((key) => {
     setAccidentals((prev) => ({
@@ -970,6 +1004,24 @@ function AppContent({
     const cleared = await clearAllCloudScores();
     showToast(cleared ? '雲端曲庫已清空' : '清空失敗', cleared ? 'success' : 'error');
   }, [clearAllCloudScores, showToast]);
+
+  const handleLinkGoogleAccount = useCallback(async () => {
+    const linkedUser = await linkGoogleAccount?.();
+    if (linkedUser) {
+      showToast('已成功綁定 Google 帳號，雲端曲庫可跨裝置同步', 'success');
+    } else {
+      showToast('Google 帳號綁定未完成', 'error');
+    }
+  }, [linkGoogleAccount, showToast]);
+
+  const handleDeleteCloudAccount = useCallback(async () => {
+    const deleted = await deleteCloudAccount?.();
+    if (deleted) {
+      showToast('已刪除雲端帳號與所有雲端曲庫資料', 'success');
+    } else {
+      showToast('刪除雲端帳號與資料失敗', 'error');
+    }
+  }, [deleteCloudAccount, showToast]);
 
   const handleImportLocal = useCallback(async (event) => {
     const files = Array.from(event.target.files || []);
@@ -1324,6 +1376,54 @@ function AppContent({
     showToast('已移除本機暫存譜面', 'success');
   }, [showToast]);
 
+  const handleImportOrchestraScore = useCallback(async (file) => {
+    if (!file) return;
+    try {
+      const lowerName = (file.name || '').toLowerCase();
+      let importedTitle = getFileTitle(file.name || 'Imported Score');
+      let importedContent = null;
+
+      if (lowerName.endsWith('.json')) {
+        const result = await readImportedScore(file);
+        importedTitle = result.title || importedTitle;
+        importedContent = result.content;
+      } else if (lowerName.endsWith('.mid') || lowerName.endsWith('.midi')) {
+        importedContent = await parseMidiToSlim(file, { filename: file.name });
+        importedTitle = importedContent?.meta?.displayTitle ?? importedContent?.meta?.title ?? importedTitle;
+      } else if (lowerName.endsWith('.xml') || lowerName.endsWith('.musicxml') || lowerName.endsWith('.mxl')) {
+        const { xmlText, extractedFileName, sourceType } = await readMusicXmlFile(file);
+        importedContent = convertMusicXmlToSlim(xmlText, {
+          fileName: extractedFileName || file.name,
+          originalFormat: sourceType,
+        });
+        importedTitle = importedContent?.meta?.displayTitle ?? importedContent?.meta?.title ?? importedTitle;
+      } else {
+        throw new Error('不支援的譜面格式，請選擇 JSON、MIDI (.mid) 或 MusicXML (.xml/.mxl) 檔案。');
+      }
+
+      const sourceId = `source-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setInstrumentConfig((previous) => ({
+        ...previous,
+        orchestraSources: {
+          ...(previous?.orchestraSources ?? {}),
+          [sourceId]: {
+            id: sourceId,
+            title: importedTitle,
+            active: true,
+            solo: false,
+            volume: 1,
+            tone: '',
+            content: importedContent,
+          },
+        },
+      }));
+      showToast(`已匯入合奏譜面：${importedTitle}`, 'success');
+    } catch (error) {
+      console.error('Orchestra score import failed:', error);
+      showToast(error?.message || '匯入多軌譜面失敗', 'error');
+    }
+  }, [showToast]);
+
   const editorScore = useMemo(() => {
     if (scoreDocument.sourceType === SCORE_SOURCE_TYPES.JSON) {
       if (scoreDocument.content && typeof scoreDocument.content === 'object') {
@@ -1400,7 +1500,6 @@ function AppContent({
         data-ui-mode={uiMode}
         className="app-shell relative isolate flex min-h-screen select-none flex-col items-center pb-20 font-serif text-slate-50 touch-pan-y"
         onPointerDown={handleBackgroundPointerDown}
-        onContextMenu={(event) => event.preventDefault()}
       >
         <div
           aria-hidden="true"
@@ -1449,12 +1548,20 @@ function AppContent({
           busyMessage={uiBusyMessage}
           isPlaybackActive={isPlaying || isPaused}
           isPlaying={isPlaying}
+          practiceStats={practiceStats}
+          lastJudgement={lastJudgement}
+          onResetPracticeStats={handleResetPracticeStats}
+          playbackState={playbackState}
+          onSeekToTime={seekToTime}
           onDownloadTrack01={handleDownloadTrack01}
+          onDownloadEsp32SongTxt={handleDownloadEsp32SongTxt}
           isRenderingTrack={isRenderingTrack}
           performanceMode={performanceMode}
           onPerformanceModeChange={setPerformanceMode}
           instrumentConfig={instrumentConfig}
           onInstrumentConfigChange={setInstrumentConfig}
+          onImportOrchestraScore={handleImportOrchestraScore}
+          midiInput={midiInput}
           uiMode={uiMode}
           onPanelPointerDown={handlePanelPointerDown}
           queue={selectableScores}
@@ -1666,6 +1773,8 @@ function AppContent({
                   onClearAll={handleClearAllScores}
                   onDeleteScore={handleDeleteScore}
                   onConnectCloud={handleConnectCloud}
+                  onLinkGoogleAccount={handleLinkGoogleAccount}
+                  onDeleteCloudAccount={handleDeleteCloudAccount}
                   cloudStatus={cloudStatus}
                   cloudError={cloudError}
                 />}
@@ -1781,6 +1890,8 @@ export default function App() {
     loadSharedScore,
     shareCloudScore,
     copyPublicScore,
+    linkGoogleAccount,
+    deleteCloudAccount,
   } = useCloudScores();
 
   const handleAudioConfigChange = useCallback((patch) => {
@@ -1871,6 +1982,8 @@ export default function App() {
         loadSharedScore={loadSharedScore}
         shareCloudScore={shareCloudScore}
         copyPublicScore={copyPublicScore}
+        linkGoogleAccount={linkGoogleAccount}
+        deleteCloudAccount={deleteCloudAccount}
         loadScoreSource={loadScoreSource}
         applySavedScore={applySavedScore}
         resetScoreState={resetScoreState}

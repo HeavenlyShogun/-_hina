@@ -1,14 +1,17 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { Clock, Gauge, Globe, Music2, Save, Timer, Volume2, Zap } from 'lucide-react';
+import { Clock, Cpu, Gauge, Globe, Headphones, Music2, RefreshCw, Save, Timer, Volume2, Zap } from 'lucide-react';
+import { AUDIO_ENGINE_MODES } from '../constants/instruments';
 import { KEY_OPTIONS, SCALE_MODE_OPTIONS } from '../constants/music';
 import { useAudioConfig } from '../contexts/AudioConfigContext';
 import { usePlayback } from '../contexts/PlaybackContext';
+import audioEngine from '../services/audioEngine';
 
 const BPM_MIN = 20;
 const BPM_MAX = 300;
 const METRONOME_MIN = 30;
 const METRONOME_MAX = 240;
 const BEAT_COUNT_OPTIONS = [3, 4, 5, 6, 7];
+const PLAYBACK_RATE_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 const RESOLUTION_OPTIONS = [
   { value: 4, label: '1/4 beat grid' },
@@ -76,12 +79,15 @@ const ControlPanel = memo(({
   const {
     vol,
     setVol,
+    tone,
     reverb,
     onToggleReverb,
     globalKeyOffset,
     setGlobalKeyOffset,
     scaleMode,
     setScaleMode,
+    sourcePreference = 'auto',
+    setSourcePreference,
   } = useAudioConfig();
   const {
     bpm,
@@ -92,6 +98,8 @@ const ControlPanel = memo(({
     setTimeSigDen,
     charResolution,
     setCharResolution,
+    playbackState,
+    onSetPlaybackRate,
     onApplySettingsToScore,
   } = usePlayback();
   const [bpmDraft, setBpmDraft] = useState(() => formatDecimal(bpm));
@@ -109,6 +117,7 @@ const ControlPanel = memo(({
   const resolvedScaleMode = SCALE_MODE_OPTIONS.some((option) => option.value === scaleMode) ? scaleMode : 'major';
   const currentBeatCount = Number(timeSigNum) || 4;
   const displayedBeatCount = BEAT_COUNT_OPTIONS.includes(currentBeatCount) ? currentBeatCount : 4;
+  const currentPlaybackRate = Number(playbackState?.playbackRate) || 1;
 
   const stopMetronomeTimer = useCallback(() => {
     if (metronomeTimerRef.current) {
@@ -366,41 +375,71 @@ const ControlPanel = memo(({
                     className="no-spinners min-w-0 flex-1 bg-transparent px-2 text-center text-sm font-mono text-slate-900 outline-none"
                     aria-label="Metronome BPM"
                   />
-                  <span className="shrink-0 pr-3 text-[9px] font-black tracking-[0.18em] text-amber-700/65">BPM</span>
+                  <button
+                    type="button"
+                    onClick={() => applyMetronomeBpm(bpm)}
+                    title="將節拍器速度同步為目前曲目 BPM"
+                    className="mr-1 inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-amber-300/60 bg-amber-100/70 px-2 text-[9px] font-black tracking-[0.1em] text-amber-900 transition hover:bg-amber-200/80"
+                  >
+                    <RefreshCw size={10} />
+                    同步
+                  </button>
                 </div>
               </div>
 
-              <div className="flex min-w-0 items-center justify-center gap-1 rounded-[22px] border border-slate-200/45 bg-white/20 px-3 py-2 shadow-sm backdrop-blur-md" aria-label="Beats per measure">
-                <button
-                  type="button"
-                  onClick={() => setBeatCount(displayedBeatCount - 1)}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm font-black text-amber-800 transition-colors hover:bg-amber-100"
-                  aria-label="Decrease beats per measure"
-                >
-                  &lt;
-                </button>
-                {BEAT_COUNT_OPTIONS.map((value) => {
-                  const active = value === currentBeatCount;
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      onClick={() => setBeatCount(value)}
-                      className={`flex h-8 min-w-8 shrink-0 items-center justify-center rounded-lg px-2 font-mono text-sm font-black transition-colors ${active ? 'bg-amber-100 text-amber-950 shadow-inner' : 'text-slate-700 hover:bg-slate-100/70'}`}
-                      aria-pressed={active}
-                    >
-                      {active ? `(${value})` : value}
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => setBeatCount(displayedBeatCount + 1)}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm font-black text-amber-800 transition-colors hover:bg-amber-100"
-                  aria-label="Increase beats per measure"
-                >
-                  &gt;
-                </button>
+              <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+                <div className="flex min-w-0 items-center justify-center gap-1 rounded-[22px] border border-slate-200/45 bg-white/20 px-3 py-2 shadow-sm backdrop-blur-md" aria-label="Beats per measure">
+                  <button
+                    type="button"
+                    onClick={() => setBeatCount(displayedBeatCount - 1)}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm font-black text-amber-800 transition-colors hover:bg-amber-100"
+                    aria-label="Decrease beats per measure"
+                  >
+                    &lt;
+                  </button>
+                  {BEAT_COUNT_OPTIONS.map((value) => {
+                    const active = value === currentBeatCount;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => setBeatCount(value)}
+                        className={`flex h-8 min-w-8 shrink-0 items-center justify-center rounded-lg px-2 font-mono text-sm font-black transition-colors ${active ? 'bg-amber-100 text-amber-950 shadow-inner' : 'text-slate-700 hover:bg-slate-100/70'}`}
+                        aria-pressed={active}
+                      >
+                        {active ? `(${value})` : value}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setBeatCount(displayedBeatCount + 1)}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm font-black text-amber-800 transition-colors hover:bg-amber-100"
+                    aria-label="Increase beats per measure"
+                  >
+                    &gt;
+                  </button>
+                </div>
+
+                <div className="flex min-w-0 items-center justify-between gap-1 rounded-[22px] border border-slate-200/45 bg-white/20 px-3 py-2 shadow-sm backdrop-blur-md" role="group" aria-label="Playback speed">
+                  <span className="shrink-0 text-[9px] font-black uppercase tracking-[0.16em] text-slate-700">Speed</span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {PLAYBACK_RATE_OPTIONS.map((rate) => {
+                      const active = Math.abs(currentPlaybackRate - rate) < 0.01;
+                      return (
+                        <button
+                          key={rate}
+                          type="button"
+                          onClick={() => onSetPlaybackRate?.(rate)}
+                          aria-pressed={active}
+                          className={`flex h-7 items-center justify-center rounded-lg px-2 font-mono text-[11px] font-black transition-colors ${active ? 'bg-amber-100 text-amber-950 shadow-inner' : 'text-slate-700 hover:bg-slate-100/70'}`}
+                        >
+                          {rate}x
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -408,21 +447,39 @@ const ControlPanel = memo(({
 
         <div data-ui-panel="true" data-panel-mode={panelModes.sound ?? uiMode} onPointerDown={onPanelPointerDown} className={`ui-panel ui-panel-light relative min-w-0 overflow-hidden border border-white/45 text-slate-900 shadow-[0_20px_70px_rgba(15,23,42,0.10)] ${compact ? 'rounded-[24px] p-3 sm:p-4' : 'rounded-[28px] p-4 sm:p-5'}`}>
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(16,185,129,0.07),transparent_32%),radial-gradient(circle_at_20%_100%,rgba(99,102,241,0.07),transparent_26%),linear-gradient(180deg,rgba(255,255,255,0.22),rgba(248,250,252,0.12))]" />
-          <div className="relative flex h-full min-w-0 flex-col gap-4">
-            <div role="button" tabIndex={0} onClick={() => togglePanelMode('sound')} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') togglePanelMode('sound'); }} className="flex min-w-0 items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-teal-200 bg-teal-50 shadow-[0_0_22px_rgba(16,185,129,0.12)]">
-                <Volume2 size={16} className="text-teal-700" />
+          <div className="relative flex h-full min-w-0 flex-col gap-3">
+            <div role="button" tabIndex={0} onClick={() => togglePanelMode('sound')} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') togglePanelMode('sound'); }} className="flex min-w-0 items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-teal-200 bg-teal-50 shadow-[0_0_22px_rgba(16,185,129,0.12)]">
+                  <Volume2 size={16} className="text-teal-700" />
+                </div>
+                <div className="min-w-0">
+                  <div className="truncate text-[10px] font-black uppercase tracking-[0.35em] text-teal-700/70">Sound</div>
+                  <div className="truncate text-sm font-semibold text-slate-800">Volume, reverb, key, and audio source</div>
+                </div>
               </div>
-              <div className="min-w-0">
-                <div className="truncate text-[10px] font-black uppercase tracking-[0.35em] text-teal-700/70">Sound</div>
-                <div className="truncate text-sm font-semibold text-slate-800">Volume, reverb, key, and scale</div>
-              </div>
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void audioEngine.previewTone(tone, {
+                    outputGain: vol,
+                    reverb,
+                    sourcePreference,
+                  });
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-teal-300/60 bg-teal-50/80 px-3 py-1.5 text-[10px] font-black tracking-[0.12em] text-teal-900 shadow-sm transition hover:bg-teal-100"
+                title="測試目前音源與殘響設定"
+              >
+                <Headphones size={12} />
+                <span>試聽音色</span>
+              </button>
             </div>
 
             <div className="flex min-w-0 items-center gap-3 rounded-[22px] border border-slate-200/45 bg-slate-50/30 px-4 py-3 shadow-inner backdrop-blur-md">
               <Volume2 size={15} className="shrink-0 text-teal-700" />
               <input type="range" min="0" max="1" step="0.01" value={vol} onChange={(event) => setVol(Number(event.target.value))} className="min-w-0 flex-1 accent-teal-500" />
-              <span className="shrink-0 text-[9px] font-mono tracking-[0.24em] text-slate-700">VOL</span>
+              <span className="shrink-0 text-[9px] font-mono tracking-[0.24em] text-slate-700">VOL {Math.round((Number(vol) || 0) * 100)}%</span>
             </div>
 
             <div className="grid min-w-0 gap-3 sm:grid-cols-[auto_minmax(0,1fr)]">
@@ -456,6 +513,30 @@ const ControlPanel = memo(({
                   </div>
                   <div className="mt-2 truncate text-[10px] font-semibold text-slate-600">Major / minor scale mapping</div>
                 </div>
+              </div>
+            </div>
+
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-[22px] border border-slate-200/45 bg-slate-50/30 px-4 py-2.5 shadow-sm backdrop-blur-md">
+              <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.18em] text-slate-700">
+                <Cpu size={14} className="shrink-0 text-teal-700" />
+                <span>音源引擎</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Sound source engine">
+                {AUDIO_ENGINE_MODES.map((modeItem) => {
+                  const active = sourcePreference === modeItem.id;
+                  return (
+                    <button
+                      key={modeItem.id}
+                      type="button"
+                      aria-pressed={active}
+                      title={modeItem.description}
+                      onClick={() => setSourcePreference?.(modeItem.id)}
+                      className={`rounded-xl px-2.5 py-1 text-[10px] font-black transition-colors ${active ? 'bg-teal-700 text-white shadow-sm' : 'bg-white/50 text-slate-700 hover:bg-white/80'}`}
+                    >
+                      {modeItem.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

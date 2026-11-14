@@ -2,9 +2,22 @@ import audioEngine from './audioEngine.js';
 import { KEY_INFO_MAP } from '../constants/music.js';
 import { PPQ } from '../utils/score.js';
 
-const LOOKAHEAD_INTERVAL_MS = 25;
-const SCHEDULE_AHEAD_SEC = 0.12;
-const PLAY_START_DELAY_SEC = 0.3;
+export const PLAYBACK_SCHEDULER_PROFILES = Object.freeze({
+  target: Object.freeze({
+    lookaheadIntervalMs: 40,
+    scheduleAheadSec: 0.18,
+    playStartDelaySec: 0.06,
+  }),
+  conservative: Object.freeze({
+    lookaheadIntervalMs: 25,
+    scheduleAheadSec: 0.12,
+    playStartDelaySec: 0.3,
+  }),
+});
+
+const LOOKAHEAD_INTERVAL_MS = PLAYBACK_SCHEDULER_PROFILES.target.lookaheadIntervalMs;
+const SCHEDULE_AHEAD_SEC = PLAYBACK_SCHEDULER_PROFILES.target.scheduleAheadSec;
+const PLAY_START_DELAY_SEC = PLAYBACK_SCHEDULER_PROFILES.target.playStartDelaySec;
 const STOP_TAIL_SEC = 0.12;
 const MAX_VISUAL_HOLD_SEC = 0.2;
 const DEFAULT_BPM = 120;
@@ -245,11 +258,17 @@ function normalizeEvents(events, timing, articulationRatio = 1) {
         v: Number.isFinite(Number(event?.v)) ? Number(event.v) : 0.85,
         importance: Number.isFinite(Number(event?.importance)) ? Number(event.importance) : 100,
         trackId: event?.trackId ?? 'main',
+        sourceId: event?.sourceId ?? null,
+        channel: Number.isFinite(Number(event?.channel)) ? Number(event.channel) : null,
+        isPercussion: Boolean(event?.isPercussion || Number(event?.channel) === 9 || Number(event?.channel) === 10),
+        midi: Number.isFinite(Number(event?.midi)) ? Number(event.midi) : null,
         frequency: Number.isFinite(Number(event?.frequency)) ? Number(event.frequency) : null,
         noteName: event?.noteName ?? null,
         midiInstrument: event?.midiInstrument ?? null,
         midiProgramNumber: Number.isFinite(Number(event?.midiProgramNumber)) ? Number(event.midiProgramNumber) : null,
         midiSampleSet: event?.midiSampleSet ?? null,
+        tone: event?.tone ?? null,
+        channelGain: Number.isFinite(Number(event?.channelGain)) ? clamp(Number(event.channelGain), 0, 1) : 1,
       };
     })
     .filter(Boolean)
@@ -286,8 +305,9 @@ function normalizeArticulationRatio(value, fallback = 1) {
 }
 
 export class PlaybackController {
-  constructor(engine = audioEngine) {
+  constructor(engine = audioEngine, options = {}) {
     this.audioEngine = engine;
+    this.schedulerProfile = PLAYBACK_SCHEDULER_PROFILES[options.profile] || PLAYBACK_SCHEDULER_PROFILES.target;
     this.events = [];
     this.maxTime = 0;
     this.maxTick = 0;
@@ -315,6 +335,18 @@ export class PlaybackController {
     this.activeVisualCounts = new Map();
   }
 
+  setSchedulerProfile(profileNameOrConfig) {
+    if (typeof profileNameOrConfig === 'string' && PLAYBACK_SCHEDULER_PROFILES[profileNameOrConfig]) {
+      this.schedulerProfile = PLAYBACK_SCHEDULER_PROFILES[profileNameOrConfig];
+    } else if (profileNameOrConfig && typeof profileNameOrConfig === 'object') {
+      this.schedulerProfile = {
+        ...this.schedulerProfile,
+        ...profileNameOrConfig,
+      };
+    }
+    return this.schedulerProfile;
+  }
+
   createTransportState() {
     return {
       status: 'stopped',
@@ -335,6 +367,7 @@ export class PlaybackController {
       reverb: true,
       globalKeyOffset: 0,
       accidentals: {},
+      sourcePreference: 'auto',
       ...overrides,
     };
   }
@@ -383,6 +416,55 @@ export class PlaybackController {
     this.emitProgress();
     this.emitState();
 
+    return this.getState();
+  }
+
+  async replaceEventsLive(events, maxTime = 0, playback = {}, snapshot = null) {
+    if (snapshot) {
+      this.updateSnapshot(snapshot);
+    }
+
+    if (this.transport.status === 'stopped') {
+      return this.load(events, maxTime, playback);
+    }
+
+    const currentTick = this.getCurrentTick();
+    const wasPlaying = this.transport.status === 'playing';
+
+    this.playback = playback ?? {};
+    this.timing = createTimingModel(playback);
+    this.articulationRatio = normalizeArticulationRatio(playback?.articulationRatio, 1);
+    this.events = normalizeEvents(events, this.timing, this.articulationRatio);
+    const eventEndTick = this.events.reduce(
+      (result, event) => Math.max(result, event.tick + event.durationTicks),
+      0,
+    );
+    this.playbackEndTick = Math.max(
+      roundTick(Number(playback?.contentEndTick)),
+      roundTick(secondsToTicks(maxTime, this.timing)),
+      this.events.reduce((result, event) => Math.max(result, event.tick), 0),
+    );
+    this.eventTailTick = Math.max(eventEndTick, this.playbackEndTick);
+    this.maxTick = Math.max(this.eventTailTick, 0);
+    this.maxTime = Math.max(Number(maxTime) || 0, ticksToSeconds(this.maxTick, this.timing));
+
+    const targetTick = clamp(currentTick, 0, this.maxTick);
+    if (wasPlaying) {
+      return this.seek({ tick: targetTick }, this.snapshot);
+    }
+
+    const targetTime = ticksToSeconds(targetTick, this.timing);
+    this.currentPointer = this.findNextEventIndex(targetTick);
+    this.transport = {
+      ...this.transport,
+      currentTick: targetTick,
+      currentTime: targetTime,
+      anchorTick: targetTick,
+      anchorScoreTime: targetTime,
+    };
+    this.resetVisualState({ fromTick: targetTick });
+    this.emitProgress();
+    this.emitState();
     return this.getState();
   }
 
@@ -703,7 +785,8 @@ export class PlaybackController {
   }
 
   startTransport(startTick, generation = this.transport.generation) {
-    const anchorAudioTime = this.audioEngine.getCurrentTime() + PLAY_START_DELAY_SEC;
+    const startDelaySec = Number(this.schedulerProfile?.playStartDelaySec) || PLAY_START_DELAY_SEC;
+    const anchorAudioTime = this.audioEngine.getCurrentTime() + startDelaySec;
     const anchorScoreTime = ticksToSeconds(startTick, this.timing);
 
     this.transport = {
@@ -742,11 +825,13 @@ export class PlaybackController {
       return;
     }
 
+    const scheduleAheadSec = Number(this.schedulerProfile?.scheduleAheadSec) || SCHEDULE_AHEAD_SEC;
+    const lookaheadIntervalMs = Number(this.schedulerProfile?.lookaheadIntervalMs) || LOOKAHEAD_INTERVAL_MS;
     const nowAudioTime = this.audioEngine.getCurrentTime();
     const nowTick = this.getCurrentTick();
     const nowScoreTime = ticksToSeconds(nowTick, this.timing);
     const lookaheadTicks = secondsToTicks(
-      SCHEDULE_AHEAD_SEC * this.transport.playbackRate,
+      scheduleAheadSec * this.transport.playbackRate,
       this.timing,
       nowTick,
     );
@@ -785,7 +870,7 @@ export class PlaybackController {
     this.emitProgress();
     this.schedulerTimer = window.setTimeout(() => {
       this.schedulerTick(generation);
-    }, LOOKAHEAD_INTERVAL_MS);
+    }, lookaheadIntervalMs);
   }
 
   visualTick(generation = this.transport.generation) {
@@ -870,14 +955,20 @@ export class PlaybackController {
       return;
     }
 
+    const resolvedTone = event.tone ?? this.snapshot.tone;
+    const resolvedSampleSet = resolvedTone === 'midi-original'
+      ? (event.midiSampleSet || (event.isPercussion ? 'pearl-acoustic-drums' : null))
+      : null;
+
     this.audioEngine.scheduleNote(frequency, absoluteTime, durationSec, {
-      tone: event.tone ?? this.snapshot.tone,
-      ...((event.tone ?? this.snapshot.tone) === 'midi-original' && event.midiSampleSet
+      tone: resolvedTone,
+      ...(resolvedSampleSet
         ? {
           engine: 'sampler',
-          sampleSet: event.midiSampleSet,
+          sampleSet: resolvedSampleSet,
         }
         : {}),
+      sourcePreference: this.snapshot.sourcePreference ?? 'auto',
       mode: 'scheduled',
       importance: event.importance ?? 100,
       outputGain: this.snapshot.vol * (Number.isFinite(Number(event.channelGain)) ? Math.max(0, Math.min(1, Number(event.channelGain))) : 1),
