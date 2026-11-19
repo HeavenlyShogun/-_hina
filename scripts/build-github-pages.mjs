@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getCustomDomain, getGitHubRepo, getPagesBasePath } from './github-pages-utils.mjs';
+import { stampServiceWorkerVersion, stampSocialMetaOrigin } from './postbuild-assets.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,6 +23,12 @@ function syncStaticHostingFiles() {
   if (customDomain) {
     writeFileSync(path.join(distRoot, 'CNAME'), `${customDomain}\n`);
   }
+
+  stampServiceWorkerVersion(distRoot, projectRoot);
+  const pagesSiteBase = customDomain
+    ? `https://${customDomain}`
+    : `https://${owner.toLowerCase()}.github.io${basePath.replace(/\/+$/u, '')}`;
+  stampSocialMetaOrigin(distRoot, pagesSiteBase);
 }
 
 try {

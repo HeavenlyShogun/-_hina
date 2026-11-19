@@ -348,9 +348,10 @@ export function useScorePlayback({
       await run;
     } finally {
       seekLoopPromiseRef.current = null;
-      if (queuedSeekJobRef.current) {
-        return drainQueuedSeek();
-      }
+    }
+
+    if (queuedSeekJobRef.current) {
+      return drainQueuedSeek();
     }
 
     return playbackController.getState();

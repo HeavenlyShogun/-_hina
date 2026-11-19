@@ -128,6 +128,7 @@ const ScoreConverter = memo(({
   const [shouldMergeMusicXmlBatch, setShouldMergeMusicXmlBatch] = useState(true);
   const [gridSize, setGridSize] = useState(null);
   const [filterChannel10, setFilterChannel10] = useState(false);
+  const [pendingLargeFilePrompt, setPendingLargeFilePrompt] = useState(null);
 
   const isImporting = isImportingMidi || isImportingMusicXml;
   const convertedResults = controlledConvertedResults ?? localConvertedResults;
@@ -142,16 +143,27 @@ const ScoreConverter = memo(({
 
   const confirmLargeFile = useCallback((file) => {
     if (!file || file.size <= LARGE_FILE_WARNING_BYTES) {
-      return true;
+      return Promise.resolve(true);
     }
 
-    return window.confirm(
-      `檔案大小為 ${formatBytes(file.size)}，轉換可能需要較多時間或造成畫面卡頓。是否繼續？`,
-    );
+    return new Promise((resolve) => {
+      setPendingLargeFilePrompt({
+        fileName: file.name,
+        sizeLabel: formatBytes(file.size),
+        resolve,
+      });
+    });
+  }, []);
+
+  const resolveLargeFilePrompt = useCallback((accepted) => {
+    setPendingLargeFilePrompt((current) => {
+      current?.resolve?.(Boolean(accepted));
+      return null;
+    });
   }, []);
 
   const handleMidiImport = useCallback(async (file, options = {}) => {
-    if (!file || !confirmLargeFile(file)) {
+    if (!file || !(await confirmLargeFile(file))) {
       return null;
     }
 
@@ -206,7 +218,7 @@ const ScoreConverter = memo(({
   ]);
 
   const handleMusicXmlImport = useCallback(async (file, options = {}) => {
-    if (!file || !confirmLargeFile(file)) {
+    if (!file || !(await confirmLargeFile(file))) {
       return null;
     }
 
@@ -271,8 +283,10 @@ const ScoreConverter = memo(({
 
   const handleMergedMusicXmlImport = useCallback(async (files, options = {}) => {
     const orderedFiles = [...files].sort(naturalCompareByName);
-    if (!orderedFiles.every(confirmLargeFile)) {
-      return null;
+    for (const file of orderedFiles) {
+      if (!(await confirmLargeFile(file))) {
+        return null;
+      }
     }
 
     const { shouldLoadToEditor = true } = options;
@@ -302,7 +316,7 @@ const ScoreConverter = memo(({
       const title = safeTrim(scoreTitle) || `combined_${orderedFiles.length}_musicxml`;
       const payload = mergeSlimScores(convertedScores, {
         title,
-        fileName: `${title.replace(/[^\w\-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'combined'}-musicxml-slim.json`,
+        fileName: `${title.replace(/[^\w-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'combined'}-musicxml-slim.json`,
         bpm,
         timeSigNum,
         timeSigDen,
@@ -750,6 +764,33 @@ const ScoreConverter = memo(({
           className="hidden"
           onChange={handleMusicXmlFileChange}
         />
+        {pendingLargeFilePrompt ? (
+          <div
+            role="alertdialog"
+            aria-label="大檔案轉換確認"
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300/35 bg-amber-950/60 px-4 py-3 text-xs text-amber-50"
+          >
+            <span>
+              檔案「{pendingLargeFilePrompt.fileName}」大小為 {pendingLargeFilePrompt.sizeLabel}，轉換可能需要較多時間或造成短暫卡頓，是否繼續？
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => resolveLargeFilePrompt(false)}
+                className="rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-[11px] font-bold text-white/80 transition hover:bg-white/15"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => resolveLargeFilePrompt(true)}
+                className="rounded-xl border border-amber-300/40 bg-amber-500/25 px-3 py-1.5 text-[11px] font-bold text-amber-50 transition hover:bg-amber-500/40"
+              >
+                繼續轉換
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
     </section>
   );

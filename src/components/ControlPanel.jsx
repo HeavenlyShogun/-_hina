@@ -276,6 +276,7 @@ const ControlPanel = memo(({
               <div className="flex min-w-0 items-center gap-3 rounded-[22px] border border-slate-200/45 bg-slate-50/30 px-4 py-3 shadow-inner backdrop-blur-md">
                 <input
                   type="range"
+                  aria-label="BPM"
                   min={BPM_MIN}
                   max={BPM_MAX}
                   step="0.1"
@@ -293,6 +294,7 @@ const ControlPanel = memo(({
                     <button type="button" onClick={() => applyBpm(lastValidBpmRef.current - 1)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-lg leading-none text-amber-700 transition-colors hover:bg-amber-100">-</button>
                     <input
                       type="number"
+                      aria-label="BPM value"
                       min={BPM_MIN}
                       max={BPM_MAX}
                       step="0.1"
@@ -316,13 +318,13 @@ const ControlPanel = memo(({
                     <span className="truncate text-[10px] font-black tracking-[0.24em] text-slate-700">Time Sig</span>
                   </div>
                   <div className="flex min-w-0 items-center gap-1 overflow-hidden rounded-xl border border-slate-200/45 bg-slate-950/75 px-2 py-1">
-                    <select value={timeSigNum} onChange={(event) => setTimeSigNum(Number(event.target.value))} className="min-w-0 flex-1 rounded-lg bg-slate-950 px-1 py-1 text-center text-sm font-black text-slate-50 outline-none">
+                    <select aria-label="Time signature numerator" value={timeSigNum} onChange={(event) => setTimeSigNum(Number(event.target.value))} className="min-w-0 flex-1 rounded-lg bg-slate-950 px-1 py-1 text-center text-sm font-black text-slate-50 outline-none">
                       {[2, 3, 4, 5, 6, 7, 8, 9, 12].map((value) => (
                         <option key={value} value={value} className="bg-slate-950 text-slate-50">{value}</option>
                       ))}
                     </select>
                     <span className="shrink-0 font-bold text-slate-100">/</span>
-                    <select value={timeSigDen} onChange={(event) => setTimeSigDen(Number(event.target.value))} className="min-w-0 flex-1 rounded-lg bg-slate-950 px-1 py-1 text-center text-sm font-black text-slate-50 outline-none">
+                    <select aria-label="Time signature denominator" value={timeSigDen} onChange={(event) => setTimeSigDen(Number(event.target.value))} className="min-w-0 flex-1 rounded-lg bg-slate-950 px-1 py-1 text-center text-sm font-black text-slate-50 outline-none">
                       {[2, 4, 8, 16].map((value) => (
                         <option key={value} value={value} className="bg-slate-950 text-slate-50">{value}</option>
                       ))}
@@ -332,7 +334,7 @@ const ControlPanel = memo(({
 
                 <div className="min-w-0 overflow-hidden rounded-[22px] border border-slate-200/45 bg-slate-50/30 px-3 py-3 shadow-sm backdrop-blur-md sm:col-span-2 lg:col-span-1">
                   <div className="mb-2 truncate text-[10px] font-black tracking-[0.24em] text-slate-700">Beat Grid</div>
-                  <select value={charResolution} onChange={(event) => setCharResolution(Number(event.target.value))} className="block h-10 w-full min-w-0 truncate rounded-xl border border-slate-200/45 bg-slate-950 px-3 text-xs font-black text-slate-50 outline-none">
+                  <select aria-label="Beat Grid" value={charResolution} onChange={(event) => setCharResolution(Number(event.target.value))} className="block h-10 w-full min-w-0 truncate rounded-xl border border-slate-200/45 bg-slate-950 px-3 text-xs font-black text-slate-50 outline-none">
                     {RESOLUTION_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value} className="bg-slate-950 text-slate-50">{option.label}</option>
                     ))}

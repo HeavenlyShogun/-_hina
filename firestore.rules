@@ -4,6 +4,30 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
     function owner(uid) { return signedIn() && request.auth.uid == uid; }
+    function allowedAppId(appId) {
+      return appId in ['universe-rhythm-recorder', 'hina-test'];
+    }
+    function validReferenceItem(item) {
+      return item is map
+        && (!item.keys().hasAny(['url'])
+          || item.url == null
+          || item.url == ''
+          || (item.url is string && item.url.size() <= 2048 && item.url.matches('^https?://.*')));
+    }
+    function validReferences() {
+      return !request.resource.data.keys().hasAny(['references'])
+        || request.resource.data.references == null
+        || (request.resource.data.references is list
+          && request.resource.data.references.size() <= 8
+          && (request.resource.data.references.size() < 1 || validReferenceItem(request.resource.data.references[0]))
+          && (request.resource.data.references.size() < 2 || validReferenceItem(request.resource.data.references[1]))
+          && (request.resource.data.references.size() < 3 || validReferenceItem(request.resource.data.references[2]))
+          && (request.resource.data.references.size() < 4 || validReferenceItem(request.resource.data.references[3]))
+          && (request.resource.data.references.size() < 5 || validReferenceItem(request.resource.data.references[4]))
+          && (request.resource.data.references.size() < 6 || validReferenceItem(request.resource.data.references[5]))
+          && (request.resource.data.references.size() < 7 || validReferenceItem(request.resource.data.references[6]))
+          && (request.resource.data.references.size() < 8 || validReferenceItem(request.resource.data.references[7])));
+    }
     function validTitle() {
       return request.resource.data.title is string
         && request.resource.data.title.size() > 0
@@ -65,6 +89,7 @@ service cloud.firestore {
         && optionalString('referenceNotes', 4000)
         && optionalString('ownerUid', 160)
         && optionalString('publicId', 600)
+        && optionalString('publicStoragePath', 600)
         && optionalString('privateScoreId', 300)
         && optionalString('migratedFromUid', 160)
         && optionalString('originalScoreId', 300)
@@ -74,6 +99,7 @@ service cloud.firestore {
         && optionalMap('contentStorage')
         && optionalMap('instrumentConfig')
         && optionalList('references', 8)
+        && validReferences()
         && optionalTimestamp('sharedAt');
     }
     function validSummary() {
@@ -100,6 +126,7 @@ service cloud.firestore {
         && optionalString('compilerVersion', 80)
         && optionalString('ownerUid', 160)
         && optionalString('publicId', 600)
+        && optionalString('publicStoragePath', 600)
         && optionalString('privateScoreId', 300)
         && optionalString('migratedFromUid', 160)
         && optionalString('originalScoreId', 300)
@@ -109,6 +136,7 @@ service cloud.firestore {
         && optionalMap('contentStorage')
         && optionalMap('instrumentConfig')
         && optionalList('references', 8)
+        && validReferences()
         && optionalTimestamp('sharedAt');
     }
     function immutableOwnerFields() {
@@ -129,53 +157,69 @@ service cloud.firestore {
     }
 
     match /artifacts/{appId}/users/{uid}/scores/{scoreId} {
-      allow read, delete: if owner(uid);
-      allow create: if owner(uid) && request.resource.data.ownerUid == uid
+      allow read, delete: if allowedAppId(appId) && owner(uid);
+      allow create: if allowedAppId(appId) && owner(uid) && request.resource.data.ownerUid == uid
         && request.resource.data.createdAt == request.time && validScore();
-      allow update: if owner(uid) && request.resource.data.ownerUid == uid
+      allow update: if allowedAppId(appId) && owner(uid) && request.resource.data.ownerUid == uid
         && immutableOwnerFields() && validScore();
     }
     match /artifacts/{appId}/users/{uid}/scoreSummaries/{summaryId} {
-      allow read, delete: if owner(uid);
-      allow create: if owner(uid) && request.resource.data.ownerUid == uid
+      allow read, delete: if allowedAppId(appId) && owner(uid);
+      allow create: if allowedAppId(appId) && owner(uid) && request.resource.data.ownerUid == uid
         && request.resource.data.createdAt == request.time && validSummary();
-      allow update: if owner(uid) && request.resource.data.ownerUid == uid
+      allow update: if allowedAppId(appId) && owner(uid) && request.resource.data.ownerUid == uid
         && immutableOwnerFields() && validSummary();
     }
     match /artifacts/{appId}/users/{uid}/migrations/{migrationId} {
-      allow read, delete: if owner(uid);
-      allow create, update: if owner(uid)
+      allow read, delete: if allowedAppId(appId) && owner(uid);
+      allow create, update: if allowedAppId(appId) && owner(uid)
         && request.resource.data.targetUid == uid
         && request.resource.data.status in ['pending', 'in_progress', 'completed', 'failed'];
     }
+    match /artifacts/{appId}/users/{uid}/accountDeletions/{deletionId} {
+      allow read, delete: if allowedAppId(appId) && owner(uid);
+      allow create, update: if allowedAppId(appId) && owner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.state in [
+          'preflight',
+          'reauth_required',
+          'pending',
+          'deleting_firestore',
+          'deleting_storage',
+          'storage_cleanup_pending',
+          'deleting_auth',
+          'completed',
+          'failed'
+        ];
+    }
     match /artifacts/{appId}/publicScores/{scoreId} {
-      allow read: if resource.data.isPublic == true;
-      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid
+      allow read: if allowedAppId(appId) && resource.data.isPublic == true;
+      allow create: if allowedAppId(appId) && signedIn() && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.isPublic == true && request.resource.data.createdAt == request.time && validScore();
-      allow update: if signedIn() && resource.data.ownerUid == request.auth.uid
+      allow update: if allowedAppId(appId) && signedIn() && resource.data.ownerUid == request.auth.uid
         && request.resource.data.ownerUid == resource.data.ownerUid
         && immutableOwnerFields() && request.resource.data.isPublic == true && validScore();
-      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      allow delete: if allowedAppId(appId) && signedIn() && resource.data.ownerUid == request.auth.uid;
     }
     match /artifacts/{appId}/publicScoreSummaries/{scoreId} {
-      allow read: if resource.data.isPublic == true;
-      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid
+      allow read: if allowedAppId(appId) && resource.data.isPublic == true;
+      allow create: if allowedAppId(appId) && signedIn() && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.isPublic == true && request.resource.data.createdAt == request.time
         && request.resource.data.get('copiedCount', 0) == 0 && validSummary();
-      allow update: if (signedIn() && resource.data.ownerUid == request.auth.uid
+      allow update: if allowedAppId(appId) && ((signedIn() && resource.data.ownerUid == request.auth.uid
           && request.resource.data.ownerUid == resource.data.ownerUid
           && immutableOwnerFields()
           && request.resource.data.get('copiedCount', 0) == resource.data.get('copiedCount', 0)
           && request.resource.data.isPublic == true && validSummary())
-        || validCopyCounterUpdate(appId, scoreId);
-      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+        || validCopyCounterUpdate(appId, scoreId));
+      allow delete: if allowedAppId(appId) && signedIn() && resource.data.ownerUid == request.auth.uid;
 
       match /copies/{uid} {
         function parentIsPublic() {
           return get(/databases/$(database)/documents/artifacts/$(appId)/publicScoreSummaries/$(scoreId)).data.isPublic == true;
         }
-        allow read: if owner(uid);
-        allow create: if owner(uid) && parentIsPublic()
+        allow read: if allowedAppId(appId) && owner(uid);
+        allow create: if allowedAppId(appId) && owner(uid) && parentIsPublic()
           && request.resource.data.keys().hasOnly(['copiedAt'])
           && request.resource.data.copiedAt == request.time;
         allow update, delete: if false;

@@ -20,21 +20,23 @@ export const appCheckSiteKey =
     ? globalThis.__app_check_site_key
     : env.VITE_FIREBASE_APPCHECK_SITE_KEY || '';
 
-const FIREBASE_REQUIRED_FIELDS = [
+export const FIREBASE_REQUIRED_FIELDS = Object.freeze([
   'apiKey',
   'authDomain',
   'projectId',
   'storageBucket',
   'messagingSenderId',
   'appId',
-];
+]);
 
-const PLACEHOLDER_PATTERN = /^(?:your[_-]|<your|placeholder|example|demo[_-]|todo|changeme|xxx)/iu;
+const ENGLISH_PLACEHOLDER_PATTERN = /^(?:your[_-]|<[^>]+>|placeholder|example|sample[_-]|demo[_-]|todo|changeme|replace[_-]?me|insert[_-]?here|xxx)/iu;
+const CHINESE_PLACEHOLDER_PATTERN = /(?:這裡|請貼|請填|填入|貼上|你的|範例|測試用|待補|預設值|請輸入|替換)/u;
 
-function isPlaceholderFirebaseValue(value) {
+export function isPlaceholderFirebaseValue(value) {
   const normalized = String(value ?? '').trim();
   if (!normalized) return true;
-  if (PLACEHOLDER_PATTERN.test(normalized)) return true;
+  if (ENGLISH_PLACEHOLDER_PATTERN.test(normalized)) return true;
+  if (CHINESE_PLACEHOLDER_PATTERN.test(normalized)) return true;
   if (/^YOUR_[A-Z0-9_]+$/u.test(normalized)) return true;
   if (normalized.includes('your-project.firebaseapp.com') || normalized.includes('your-project.firebasestorage.app')) {
     return true;
@@ -42,79 +44,130 @@ function isPlaceholderFirebaseValue(value) {
   return false;
 }
 
-function readFirebaseConfigFromFields() {
+function readFirebaseConfigFromFields(envMap = env) {
+  const safeEnv = envMap && typeof envMap === 'object' ? envMap : {};
   const fieldMap = {
-    apiKey: env.VITE_FIREBASE_API_KEY || env.VITE_PUBLIC_FIREBASE_API_KEY,
-    authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || env.VITE_PUBLIC_FIREBASE_AUTH_DOMAIN,
-    projectId: env.VITE_FIREBASE_PROJECT_ID || env.VITE_PUBLIC_FIREBASE_PROJECT_ID,
-    storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || env.VITE_PUBLIC_FIREBASE_STORAGE_BUCKET,
+    apiKey: safeEnv.VITE_FIREBASE_API_KEY || safeEnv.VITE_PUBLIC_FIREBASE_API_KEY,
+    authDomain: safeEnv.VITE_FIREBASE_AUTH_DOMAIN || safeEnv.VITE_PUBLIC_FIREBASE_AUTH_DOMAIN,
+    projectId: safeEnv.VITE_FIREBASE_PROJECT_ID || safeEnv.VITE_PUBLIC_FIREBASE_PROJECT_ID,
+    storageBucket: safeEnv.VITE_FIREBASE_STORAGE_BUCKET || safeEnv.VITE_PUBLIC_FIREBASE_STORAGE_BUCKET,
     messagingSenderId:
-      env.VITE_FIREBASE_MESSAGING_SENDER_ID || env.VITE_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
-    appId: env.VITE_FIREBASE_APP_ID || env.VITE_PUBLIC_FIREBASE_APP_ID,
+      safeEnv.VITE_FIREBASE_MESSAGING_SENDER_ID || safeEnv.VITE_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+    appId: safeEnv.VITE_FIREBASE_APP_ID || safeEnv.VITE_PUBLIC_FIREBASE_APP_ID,
   };
 
-  const hasAnyRealField = Object.values(fieldMap).some((val) => val && !isPlaceholderFirebaseValue(val));
-  return hasAnyRealField ? fieldMap : null;
+  const hasAnyValue = Object.values(fieldMap).some((val) => String(val ?? '').trim().length > 0);
+  return hasAnyValue ? fieldMap : null;
 }
 
-function parseFirebaseConfig(source) {
-  if (!source) {
-    return readFirebaseConfigFromFields();
+function inspectFirebaseConfigCandidate(candidate) {
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+    return { valid: false, missingFields: [...FIREBASE_REQUIRED_FIELDS], placeholderFields: [] };
   }
 
-  let parsed = null;
-  if (typeof source === 'object') {
-    parsed = source;
-  } else {
-    try {
-      parsed = JSON.parse(source);
-    } catch (error) {
-      console.warn('Firebase Init Error', error);
-      return null;
+  const missingFields = [];
+  const placeholderFields = [];
+
+  for (const field of FIREBASE_REQUIRED_FIELDS) {
+    const raw = candidate[field];
+    const trimmed = String(raw ?? '').trim();
+    if (!trimmed) {
+      missingFields.push(field);
+    } else if (isPlaceholderFirebaseValue(trimmed)) {
+      placeholderFields.push(field);
+      missingFields.push(field);
     }
   }
 
-  if (!parsed || typeof parsed !== 'object') {
-    return null;
+  return {
+    valid: missingFields.length === 0,
+    missingFields,
+    placeholderFields,
+  };
+}
+
+export function validateFirebaseConfig(source = firebaseConfigSource, envMap = env) {
+  let candidate = null;
+
+  if (source !== undefined && source !== null && String(source).trim() !== '') {
+    if (typeof source === 'object' && !Array.isArray(source)) {
+      candidate = source;
+    } else if (typeof source === 'string') {
+      try {
+        const parsed = JSON.parse(source);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return {
+            config: null,
+            error: 'VITE_FIREBASE_CONFIG 必須是 JSON 物件格式。',
+          };
+        }
+        candidate = parsed;
+      } catch (error) {
+        console.warn('Firebase Init Error', error);
+        return {
+          config: null,
+          error: 'VITE_FIREBASE_CONFIG 不是合法 JSON。請確認內容是單行 JSON，且欄位名稱與字串值都使用雙引號。',
+        };
+      }
+    }
   }
 
-  if (isPlaceholderFirebaseValue(parsed.apiKey) || isPlaceholderFirebaseValue(parsed.projectId)) {
-    return readFirebaseConfigFromFields();
+  if (candidate) {
+    const inspection = inspectFirebaseConfigCandidate(candidate);
+    if (inspection.valid) {
+      return { config: candidate, error: null };
+    }
+
+    // Fallback to split env fields if the JSON config was only placeholder values
+    const splitCandidate = readFirebaseConfigFromFields(envMap);
+    if (splitCandidate) {
+      const splitInspection = inspectFirebaseConfigCandidate(splitCandidate);
+      if (splitInspection.valid) {
+        return { config: splitCandidate, error: null };
+      }
+    }
+
+    if (inspection.placeholderFields.length > 0 && inspection.placeholderFields.length === inspection.missingFields.length) {
+      return {
+        config: null,
+        error: `尚未填入有效的 Firebase 設定（目前為範例預設值：${inspection.placeholderFields.join(', ')}），雲端曲庫已暫停，本機編輯與播放可正常使用。`,
+      };
+    }
+
+    return {
+      config: null,
+      error: `Firebase config 缺少有效欄位：${inspection.missingFields.join(', ')}。`,
+    };
   }
 
-  return parsed;
+  const splitCandidate = readFirebaseConfigFromFields(envMap);
+  if (splitCandidate) {
+    const splitInspection = inspectFirebaseConfigCandidate(splitCandidate);
+    if (splitInspection.valid) {
+      return { config: splitCandidate, error: null };
+    }
+    if (splitInspection.placeholderFields.length > 0 && splitInspection.placeholderFields.length === splitInspection.missingFields.length) {
+      return {
+        config: null,
+        error: `尚未填入有效的 Firebase 設定（目前為範例預設值：${splitInspection.placeholderFields.join(', ')}），雲端曲庫已暫停，本機編輯與播放可正常使用。`,
+      };
+    }
+    return {
+      config: null,
+      error: `Firebase config 缺少有效欄位：${splitInspection.missingFields.join(', ')}。`,
+    };
+  }
+
+  return {
+    config: null,
+    error: '缺少 Firebase 設定。請在 .env 設定 `VITE_FIREBASE_CONFIG`，或改用 `VITE_FIREBASE_API_KEY` 等拆欄位變數。',
+  };
 }
 
 export function getFirebaseConfig() {
-  return parseFirebaseConfig(firebaseConfigSource);
+  return validateFirebaseConfig().config;
 }
 
 export function getFirebaseConfigError() {
-  const firebaseConfig = getFirebaseConfig();
-
-  if (!firebaseConfig) {
-    if (firebaseConfigSource) {
-      try {
-        const rawParsed = typeof firebaseConfigSource === 'object'
-          ? firebaseConfigSource
-          : JSON.parse(firebaseConfigSource);
-        if (rawParsed && (isPlaceholderFirebaseValue(rawParsed.apiKey) || isPlaceholderFirebaseValue(rawParsed.projectId))) {
-          return '尚未填入有效的 Firebase 設定（目前為範例預設值），雲端曲庫已暫停，本機編輯與播放可正常使用。';
-        }
-      } catch {
-        return 'VITE_FIREBASE_CONFIG 不是合法 JSON。請確認內容是單行 JSON，且欄位名稱與字串值都使用雙引號。';
-      }
-    }
-    return '缺少 Firebase 設定。請在 .env 設定 `VITE_FIREBASE_CONFIG`，或改用 `VITE_FIREBASE_API_KEY` 等拆欄位變數。';
-  }
-
-  const missingFields = FIREBASE_REQUIRED_FIELDS.filter(
-    (field) => !firebaseConfig[field] || isPlaceholderFirebaseValue(firebaseConfig[field]),
-  );
-
-  if (missingFields.length > 0) {
-    return `Firebase config 缺少有效欄位：${missingFields.join(', ')}。`;
-  }
-
-  return null;
+  return validateFirebaseConfig().error;
 }

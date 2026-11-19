@@ -313,7 +313,7 @@ function createMockFirebaseCtx({
     uploadString: async (ref) => {
       uploadedStoragePaths.push(ref.path);
     },
-    getDownloadURL: async (ref) => `https://storage.example/${ref.path}`,
+    getDownloadURL: async (ref) => `https://firebasestorage.googleapis.com/v0/b/demo-hina.appspot.com/o/${encodeURIComponent(ref.path)}?alt=media`,
     deleteObject: async (ref) => {
       deletedStoragePaths.push(ref.path);
     },
@@ -638,6 +638,7 @@ test('fetchStoredScoreRawText and isAllowedStorageDownloadUrl block untrusted or
   assert.equal(isAllowedStorageDownloadUrl('https://firebasestorage.googleapis.com/v0/b/proj/o/score.json'), true);
   assert.equal(isAllowedStorageDownloadUrl('http://localhost:9199/v0/b/proj/o/score.json'), true);
   assert.equal(isAllowedStorageDownloadUrl('https://evil.attacker.example/score.json'), false);
+  assert.equal(isAllowedStorageDownloadUrl('https://storage.example/score.json'), false);
   assert.equal(isAllowedStorageDownloadUrl('javascript:alert(1)'), false);
 
   await assert.rejects(

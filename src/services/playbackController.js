@@ -1,5 +1,6 @@
 import audioEngine from './audioEngine.js';
 import { KEY_INFO_MAP } from '../constants/music.js';
+import { isPercussionEvent, normalizeMidiChannel } from '../utils/midiChannel.js';
 import { PPQ } from '../utils/score.js';
 
 export const PLAYBACK_SCHEDULER_PROFILES = Object.freeze({
@@ -259,8 +260,8 @@ function normalizeEvents(events, timing, articulationRatio = 1) {
         importance: Number.isFinite(Number(event?.importance)) ? Number(event.importance) : 100,
         trackId: event?.trackId ?? 'main',
         sourceId: event?.sourceId ?? null,
-        channel: Number.isFinite(Number(event?.channel)) ? Number(event.channel) : null,
-        isPercussion: Boolean(event?.isPercussion || Number(event?.channel) === 9 || Number(event?.channel) === 10),
+        channel: normalizeMidiChannel(event?.channel),
+        isPercussion: isPercussionEvent(event),
         midi: Number.isFinite(Number(event?.midi)) ? Number(event.midi) : null,
         frequency: Number.isFinite(Number(event?.frequency)) ? Number(event.frequency) : null,
         noteName: event?.noteName ?? null,
@@ -887,7 +888,7 @@ export class PlaybackController {
       const event = this.events[this.visualAttackIndex];
       this.visualAttackIndex += 1;
 
-      if (!KEY_INFO_MAP[event.k] || event.isPercussion || event.channel === 9 || event.channel === 10) {
+      if (!KEY_INFO_MAP[event.k] || isPercussionEvent(event)) {
         continue;
       }
 
@@ -902,7 +903,7 @@ export class PlaybackController {
       const event = this.events[this.visualReleaseIndex];
       this.visualReleaseIndex += 1;
 
-      if (!KEY_INFO_MAP[event.k] || event.isPercussion || event.channel === 9 || event.channel === 10) {
+      if (!KEY_INFO_MAP[event.k] || isPercussionEvent(event)) {
         continue;
       }
 

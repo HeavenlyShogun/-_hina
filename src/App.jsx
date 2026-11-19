@@ -30,36 +30,11 @@ import { convertMusicXmlToSlim } from './utils/musicXmlToSlim';
 import { readMusicXmlFile } from './utils/musicXmlArchive';
 import { downloadEsp32SongTxt, downloadTrack01Wav } from './services/audioOfflineRenderer';
 import playbackController from './services/playbackController';
+import { filterPercussionTracks } from './utils/midiChannel';
 import WelcomeGate from './components/WelcomeGate';
 
 function getFileTitle(filename) {
   return filename.replace(/\.[^/.]+$/, '');
-}
-
-function filterPercussionTracks(payload) {
-  if (!payload || typeof payload !== 'object' || !Array.isArray(payload.tracks)) return payload;
-  const isPercussion = (track) => {
-    const channel = Array.isArray(track) ? Number(track[1]) : Number(track?.channel);
-    return channel === 9 || channel === 10;
-  };
-  const retainedIndexes = payload.tracks.map((track, index) => ({ track, index })).filter(({ track }) => !isPercussion(track));
-  const next = typeof structuredClone === 'function' ? structuredClone(payload) : JSON.parse(JSON.stringify(payload));
-  const remap = new Map(retainedIndexes.map(({ index }, nextIndex) => [index, nextIndex]));
-  next.tracks = retainedIndexes.map(({ track }) => track);
-  if (Array.isArray(next.notes)) {
-    next.notes = next.notes.flatMap((entry) => {
-      if (!Array.isArray(entry) || entry.length < 5) return [entry];
-      const nextTrackIndex = remap.get(Number(entry[4]));
-      return nextTrackIndex === undefined ? [] : [[...entry.slice(0, 4), nextTrackIndex, ...entry.slice(5)]];
-    });
-  }
-  next.tracks = next.tracks.map((track) => {
-    if (!Array.isArray(track) && Array.isArray(track?.events)) {
-      return { ...track, events: track.events.filter((event) => Number(event?.channel) !== 9 && Number(event?.channel) !== 10) };
-    }
-    return track;
-  });
-  return next;
 }
 
 async function readImportedScore(file) {
@@ -258,6 +233,7 @@ function AppContent({
   loadCloudScore,
   loadSharedScore,
   shareCloudScore,
+  unpublishCloudScore,
   copyPublicScore,
   linkGoogleAccount,
   deleteCloudAccount,
@@ -434,7 +410,7 @@ function AppContent({
   const handleLibraryImportTabKeyDown = useCallback((event) => {
     const tabs = ['library', 'converter'];
     const currentIndex = tabs.indexOf(libraryImportTab);
-    let nextIndex = currentIndex;
+    let nextIndex;
 
     if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
     else if (event.key === 'ArrowLeft') nextIndex = (currentIndex + tabs.length - 1) % tabs.length;
@@ -991,16 +967,22 @@ function AppContent({
     user,
   ]);
 
+  const handleUnpublishScore = useCallback(async (saved) => {
+    const targetId = typeof saved === 'string' ? saved : saved?.id;
+    if (!targetId) return;
+    const removed = await unpublishCloudScore?.(targetId);
+    showToast(
+      removed ? '已取消公開並移除共享譜面與公開檔' : '取消公開失敗',
+      removed ? 'success' : 'error',
+    );
+  }, [showToast, unpublishCloudScore]);
+
   const handleDeleteScore = useCallback(async (id) => {
     const deleted = await deleteCloudScore(id);
     showToast(deleted ? '已刪除雲端譜面' : '刪除失敗', deleted ? 'success' : 'error');
   }, [deleteCloudScore, showToast]);
 
   const handleClearAllScores = useCallback(async () => {
-    if (!window.confirm('確定要刪除所有雲端譜面嗎？')) {
-      return;
-    }
-
     const cleared = await clearAllCloudScores();
     showToast(cleared ? '雲端曲庫已清空' : '清空失敗', cleared ? 'success' : 'error');
   }, [clearAllCloudScores, showToast]);
@@ -1062,8 +1044,8 @@ function AppContent({
 
   const handleExportLocal = useCallback((format = 'source') => {
     const snapshot = buildCurrentScoreSnapshot(scoreTitle.trim() || scoreDocument.title);
-    let filename = `${scoreTitle.trim() || 'score'}.json`;
-    let blob = null;
+    let filename;
+    let blob;
 
     if (format === 'midi') {
       const midiBytes = scoreJsonToMidiBytes(snapshot.content ?? {});
@@ -1540,6 +1522,7 @@ function AppContent({
           onToggleSharp={handleToggleSharp}
           progressBarRef={progressBarRef}
           score={editorScore}
+          scoreKey={`${scoreDocument?.id ?? ''}::${scoreDocument?.sourcePath ?? ''}::${scoreDocument?.meta?.id ?? ''}::${scoreDocument?.meta?.fileName ?? ''}::${scoreTitle ?? ''}`}
           scoreTitle={scoreTitle}
           bpm={bpm}
           onJumpToSection={scrollToSection}
@@ -1770,6 +1753,7 @@ function AppContent({
                   onLoadPublicScore={handleLoadPublicScore}
                   onCopyPublicScore={handleCopyPublicScore}
                   onShareScore={handleShareSavedScore}
+                  onUnpublishScore={handleUnpublishScore}
                   onClearAll={handleClearAllScores}
                   onDeleteScore={handleDeleteScore}
                   onConnectCloud={handleConnectCloud}
@@ -1889,6 +1873,7 @@ export default function App() {
     loadCloudScore,
     loadSharedScore,
     shareCloudScore,
+    unpublishCloudScore,
     copyPublicScore,
     linkGoogleAccount,
     deleteCloudAccount,
@@ -1981,6 +1966,7 @@ export default function App() {
         loadCloudScore={loadCloudScore}
         loadSharedScore={loadSharedScore}
         shareCloudScore={shareCloudScore}
+        unpublishCloudScore={unpublishCloudScore}
         copyPublicScore={copyPublicScore}
         linkGoogleAccount={linkGoogleAccount}
         deleteCloudAccount={deleteCloudAccount}

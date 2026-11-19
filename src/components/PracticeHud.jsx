@@ -1,5 +1,6 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { Award, Repeat, RotateCcw, Sparkles, Target } from 'lucide-react';
+import { ABLoopController } from '../utils/abLoopController';
 
 function formatSeconds(sec) {
   const safe = Math.max(0, Number(sec) || 0);
@@ -15,6 +16,7 @@ const GRADE_STYLE_MAP = {
 };
 
 const PracticeHud = memo(({
+  scoreKey,
   scoreTitle,
   practiceStats,
   lastJudgement,
@@ -24,53 +26,46 @@ const PracticeHud = memo(({
   uiMode = 'normal',
   onPanelPointerDown,
 }) => {
-  const [loopA, setLoopA] = useState(null);
-  const [loopB, setLoopB] = useState(null);
-  const [isLoopEnabled, setIsLoopEnabled] = useState(false);
-  const lastLoopSeekAtRef = useRef(0);
+  const resolvedScoreKey = String(scoreKey ?? scoreTitle ?? '');
+  const controllerRef = useRef(null);
+  if (!controllerRef.current) {
+    controllerRef.current = new ABLoopController({ scoreKey: resolvedScoreKey });
+  }
 
+  const [loopState, setLoopState] = useState(() => controllerRef.current.getState());
   const currentTime = Math.max(0, Number(playbackState?.currentTime) || 0);
   const maxTime = Math.max(0, Number(playbackState?.maxTime) || 0);
+  const status = playbackState?.status ?? 'stopped';
 
   useEffect(() => {
-    setLoopA(null);
-    setLoopB(null);
-    setIsLoopEnabled(false);
-    lastLoopSeekAtRef.current = 0;
-  }, [scoreTitle]);
+    controllerRef.current.setCallbacks({
+      onSeekToTime,
+      onSeekError: (error) => {
+        console.warn('A-B loop seek failed:', error);
+      },
+      onStateChange: (nextState) => {
+        setLoopState(nextState);
+      },
+    });
+  }, [onSeekToTime]);
 
   useEffect(() => {
-    if (
-      maxTime > 0
-      && ((loopA !== null && loopA >= maxTime) || (loopB !== null && loopB > maxTime + 0.5))
-    ) {
-      setLoopA(null);
-      setLoopB(null);
-      setIsLoopEnabled(false);
-      lastLoopSeekAtRef.current = 0;
-    }
-  }, [loopA, loopB, maxTime]);
+    controllerRef.current.resetForTrackChange(resolvedScoreKey);
+  }, [resolvedScoreKey]);
 
   useEffect(() => {
-    if (
-      !isLoopEnabled
-      || loopA === null
-      || loopB === null
-      || loopB <= loopA + 0.25
-      || playbackState?.status !== 'playing'
-    ) {
-      return;
-    }
+    controllerRef.current.syncMaxTime(maxTime);
+  }, [maxTime]);
 
-    if (currentTime >= loopB) {
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (now - lastLoopSeekAtRef.current < 250) {
-        return;
-      }
-      lastLoopSeekAtRef.current = now;
-      void onSeekToTime?.(loopA);
-    }
-  }, [currentTime, isLoopEnabled, loopA, loopB, onSeekToTime, playbackState?.status]);
+  useEffect(() => {
+    controllerRef.current.evaluateTick({
+      currentTime,
+      maxTime,
+      status,
+    });
+  }, [currentTime, maxTime, status, loopState.enabled, loopState.loopA, loopState.loopB]);
+
+  const { loopA, loopB, enabled: isLoopEnabled } = loopState;
 
   const totals = practiceStats?.totals ?? { perfect: 0, good: 0, miss: 0 };
   const resolved = Math.max(0, Number(practiceStats?.resolvedNotes) || 0);
@@ -80,28 +75,19 @@ const PracticeHud = memo(({
   const currentMeasure = practiceStats?.currentMeasure ?? { index: 0, resolved: 0, total: 0 };
 
   const handleSetLoopA = () => {
-    const nextA = Number(currentTime.toFixed(2));
-    setLoopA(nextA);
-    if (loopB !== null && loopB <= nextA + 0.25) {
-      setLoopB(null);
-      setIsLoopEnabled(false);
-    }
+    controllerRef.current.setLoopA(currentTime, maxTime);
   };
 
   const handleSetLoopB = () => {
-    const startA = loopA ?? 0;
-    const nextB = Number(Math.max(startA + 0.5, currentTime).toFixed(2));
-    if (loopA === null) {
-      setLoopA(0);
-    }
-    setLoopB(nextB);
-    setIsLoopEnabled(true);
+    controllerRef.current.setLoopB(currentTime, maxTime);
+  };
+
+  const handleToggleLoop = () => {
+    controllerRef.current.toggleEnabled();
   };
 
   const handleClearLoop = () => {
-    setLoopA(null);
-    setLoopB(null);
-    setIsLoopEnabled(false);
+    controllerRef.current.clearLoop();
   };
 
   return (
@@ -227,7 +213,7 @@ const PracticeHud = memo(({
           <button
             type="button"
             disabled={loopA === null || loopB === null}
-            onClick={() => setIsLoopEnabled((prev) => !prev)}
+            onClick={handleToggleLoop}
             className={`rounded-xl border px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-45 ${
               isLoopEnabled
                 ? 'border-emerald-300/45 bg-emerald-500/20 text-emerald-100'

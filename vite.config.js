@@ -114,7 +114,7 @@ export default defineConfig(({ command, mode }) => {
   const deployTarget = resolveDeployTarget(env);
   const customDomain = resolveCustomDomain(env);
   const repo = resolveRepositoryName(env);
-  const port = resolvePort(env.VITE_DEV_PORT, 5173);
+  const port = resolvePort(env.VITE_DEV_PORT, 3000);
   const hmrClientPort = resolveOptionalPort(env.VITE_HMR_CLIENT_PORT);
   const strictPort = env.VITE_STRICT_PORT === 'true';
   const usePolling = env.VITE_USE_POLLING === 'true';
@@ -151,6 +151,7 @@ export default defineConfig(({ command, mode }) => {
       host: env.VITE_DEV_HOST?.trim() || '0.0.0.0',
       port,
       strictPort,
+      allowedHosts: true,
       fs: {
         allow: [ROOT_DIR],
       },
@@ -161,6 +162,7 @@ export default defineConfig(({ command, mode }) => {
       host: env.VITE_DEV_HOST?.trim() || '0.0.0.0',
       port,
       strictPort,
+      allowedHosts: true,
     },
     build: {
       outDir: buildOutDir,

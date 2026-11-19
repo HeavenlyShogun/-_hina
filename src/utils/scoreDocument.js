@@ -33,7 +33,29 @@ function resolveDefaultCharResolution(source = {}) {
   return DEFAULT_SCORE_PARAMS.charResolution;
 }
 
-function normalizeScoreReferences(references) {
+const MAX_REFERENCE_URL_LENGTH = 2048;
+
+export function sanitizeReferenceUrl(rawUrl) {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed || trimmed.length > MAX_REFERENCE_URL_LENGTH) {
+    return '';
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return '';
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return '';
+  }
+
+  return parsed.href;
+}
+
+export function normalizeScoreReferences(references) {
   if (!Array.isArray(references)) {
     return [];
   }
@@ -45,7 +67,7 @@ function normalizeScoreReferences(references) {
       }
 
       const label = String(reference.label ?? reference.title ?? '').trim();
-      const url = String(reference.url ?? reference.href ?? '').trim();
+      const url = sanitizeReferenceUrl(reference.url ?? reference.href ?? '');
       const type = String(reference.type ?? reference.kind ?? 'link').trim() || 'link';
 
       if (!label && !url) {

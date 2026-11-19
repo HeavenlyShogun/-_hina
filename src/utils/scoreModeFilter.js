@@ -1,3 +1,4 @@
+import { isPercussionEvent, isPercussionTone } from './midiChannel.js';
 import { normalizeScoreSource } from './score.js';
 
 const NATURAL_NOTE_MIDI = new Set(Array.from({ length: 36 }, (_, index) => index + 48)
@@ -92,8 +93,8 @@ function countSimultaneous(events) {
 }
 
 export function detectEventFamily(event) {
-  const text = `${event.trackId ?? ''} ${event.midiInstrument ?? ''}`.toLowerCase();
-  if (event.isPercussion || event.channel === 9 || event.channel === 10 || /drum|percussion/u.test(text)) return 'drums';
+  const text = `${event?.trackId ?? ''} ${event?.midiInstrument ?? ''}`.toLowerCase();
+  if (isPercussionEvent(event) || /drum|percussion/u.test(text)) return 'drums';
   const hasMidi = event.midi !== null && event.midi !== undefined && Number.isFinite(Number(event.midi));
   if (/bass|contrabass|tuba/u.test(text) || (hasMidi && Number(event.midi) < 48)) return 'bass';
   if (/guitar|harp|strum|chord|accomp|comping/u.test(text)) return 'chords';
@@ -163,7 +164,7 @@ export function applyPlaybackMode(normalized, mode = 'solo', selectedTone = 'pia
   if (safeMode === 'solo') {
     const soloPitchMode = instrumentConfig?.soloPitchMode || 'natural';
     events = events.flatMap((event) => {
-      if (event.isPercussion || event.channel === 9 || event.channel === 10) return [];
+      if (isPercussionEvent(event)) return [];
       if (event.midi === null || event.midi === undefined || !Number.isFinite(Number(event.midi))) {
         return [{ ...event, trackId: 'main', midiSampleSet: null }];
       }
@@ -235,7 +236,7 @@ export function applyPlaybackMode(normalized, mode = 'solo', selectedTone = 'pia
         trackId: `band-${slotId}`,
         midiInstrument: part,
         midiSampleSet: sampleSets[part],
-        isPercussion: part === 'drums' || slotConfig?.tone === 'drums' || slotConfig?.tone === 'acoustic-drums',
+        isPercussion: part === 'drums' || isPercussionTone(slotConfig?.tone),
         ...(slotConfig.tone ? { tone: slotConfig.tone, midiSampleSet: null } : {}),
         channelGain: Number.isFinite(Number(slotConfig.volume)) ? Math.max(0, Math.min(1, Number(slotConfig.volume))) : 1,
       }));
@@ -273,14 +274,7 @@ export function applyPlaybackMode(normalized, mode = 'solo', selectedTone = 'pia
     const sourceVolume = Number.isFinite(Number(sourceConfig.volume)) ? Number(sourceConfig.volume) : 1;
     const channelVolume = Number.isFinite(Number(channelConfig.volume)) ? Number(channelConfig.volume) : 1;
     const resolvedTone = channelConfig.tone || sourceConfig.tone || null;
-    const isPerc = Boolean(
-      event.isPercussion
-      || event.channel === 9
-      || event.channel === 10
-      || resolvedTone === 'drums'
-      || resolvedTone === 'acoustic-drums'
-      || event.midiSampleSet === 'pearl-acoustic-drums',
-    );
+    const isPerc = isPercussionEvent(event, { resolvedTone });
     return {
       ...event,
       isPercussion: isPerc,

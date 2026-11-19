@@ -13,8 +13,32 @@ const SAMPLE_LOAD_TIMEOUT_MS = 8000;
 const SOUNDFONT_LOAD_TIMEOUT_MS = 6000;
 const TONE_SAMPLER_LOAD_TIMEOUT_MS = 8000;
 const AUDIO_SAMPLE_CACHE_NAME = 'hina-audio-samples-v1';
-const MIDI_JS_SOUNDFONT_BASE_URL = 'https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM';
-const TONEJS_INSTRUMENTS_BASE_URL = 'https://nbrosowsky.github.io/tonejs-instruments/samples';
+export const MAX_AUDIO_SAMPLE_CACHE_ENTRIES = 160;
+const DEFAULT_MIDI_JS_SOUNDFONT_BASE_URL = 'https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM';
+const DEFAULT_TONEJS_INSTRUMENTS_BASE_URL = 'https://nbrosowsky.github.io/tonejs-instruments/samples';
+
+function normalizeBaseUrl(rawUrl, fallback) {
+  const trimmed = String(rawUrl ?? '').trim().replace(/\/+$/u, '');
+  if (!trimmed) return fallback;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return trimmed;
+    }
+  } catch {}
+  return fallback;
+}
+
+export function resolveAudioSampleBaseUrls(envMap = import.meta.env ?? {}) {
+  return {
+    soundfontBaseUrl: normalizeBaseUrl(envMap?.VITE_SOUNDFONT_BASE_URL, DEFAULT_MIDI_JS_SOUNDFONT_BASE_URL),
+    toneSamplesBaseUrl: normalizeBaseUrl(envMap?.VITE_TONE_SAMPLES_BASE_URL, DEFAULT_TONEJS_INSTRUMENTS_BASE_URL),
+  };
+}
+
+const RESOLVED_SAMPLE_BASE_URLS = resolveAudioSampleBaseUrls();
+const MIDI_JS_SOUNDFONT_BASE_URL = RESOLVED_SAMPLE_BASE_URLS.soundfontBaseUrl;
+const TONEJS_INSTRUMENTS_BASE_URL = RESOLVED_SAMPLE_BASE_URLS.toneSamplesBaseUrl;
 const MIDI_JS_SAMPLE_NOTES = ['C2', 'E2', 'G2', 'B2', 'D3', 'F3', 'A3', 'C4', 'E4', 'G4', 'B4', 'D5', 'F5', 'A5', 'C6', 'E6', 'G6'];
 const DENSE_NOTE_GAIN_FLOOR = 0.16;
 const DENSE_NOTE_GAIN_ATTACK_SEC = 0.008;
@@ -400,6 +424,20 @@ function canUseAudioCache(url, options = {}) {
     && /^https?:\/\//iu.test(String(url || ''));
 }
 
+export async function trimAudioSampleCache(cache, maxEntries = MAX_AUDIO_SAMPLE_CACHE_ENTRIES) {
+  if (!cache || typeof cache.keys !== 'function' || typeof cache.delete !== 'function') {
+    return 0;
+  }
+  const safeMax = Math.max(1, Number(maxEntries) || MAX_AUDIO_SAMPLE_CACHE_ENTRIES);
+  const keys = await cache.keys();
+  if (keys.length <= safeMax) {
+    return 0;
+  }
+  const excessCount = keys.length - safeMax;
+  await Promise.all(keys.slice(0, excessCount).map((key) => cache.delete(key)));
+  return excessCount;
+}
+
 async function fetchCachedWithTimeout(url, options = {}, timeoutMs = SAMPLE_LOAD_TIMEOUT_MS) {
   if (!canUseAudioCache(url, options)) {
     return fetchWithTimeout(url, options, timeoutMs);
@@ -416,8 +454,15 @@ async function fetchCachedWithTimeout(url, options = {}, timeoutMs = SAMPLE_LOAD
   if (response.ok) {
     try {
       await cache.put(request, response.clone());
+      await trimAudioSampleCache(cache, MAX_AUDIO_SAMPLE_CACHE_ENTRIES);
     } catch (error) {
-      console.warn(`Audio sample cache write failed for "${url}".`, error);
+      // If browser storage quota was hit, prune oldest half of cached samples and retry once
+      try {
+        await trimAudioSampleCache(cache, Math.floor(MAX_AUDIO_SAMPLE_CACHE_ENTRIES / 2));
+        await cache.put(request, response.clone());
+      } catch (retryError) {
+        console.warn(`Audio sample cache write failed for "${url}".`, retryError || error);
+      }
     }
   }
 
@@ -461,6 +506,61 @@ function resolveSampleUrl(baseUrl, url) {
   return `${String(baseUrl).replace(/\/?$/u, '/')}${String(url).replace(/^\/+/u, '')}`;
 }
 
+function parseLooseJsonObject(rawSource) {
+  const source = String(rawSource || '').trim();
+  try {
+    return JSON.parse(source);
+  } catch {
+    // Strip trailing commas before closing braces/brackets while preserving string literals.
+    let normalized = '';
+    let inQuote = null;
+    let escaped = false;
+
+    for (let index = 0; index < source.length; index += 1) {
+      const char = source[index];
+      if (inQuote) {
+        if (escaped) {
+          normalized += char;
+          escaped = false;
+          continue;
+        }
+        if (char === '\\') {
+          normalized += char;
+          escaped = true;
+          continue;
+        }
+        if (char === inQuote) {
+          normalized += '"';
+          inQuote = null;
+          continue;
+        }
+        normalized += (char === '"' && inQuote === '\'') ? '\\"' : char;
+        continue;
+      }
+
+      if (char === '"' || char === '\'') {
+        inQuote = char;
+        normalized += '"';
+        continue;
+      }
+
+      if (char === ',') {
+        let lookahead = index + 1;
+        while (lookahead < source.length && /\s/u.test(source[lookahead])) {
+          lookahead += 1;
+        }
+        if (source[lookahead] === '}' || source[lookahead] === ']') {
+          continue;
+        }
+      }
+
+      normalized += char;
+    }
+
+    return JSON.parse(normalized);
+  }
+}
+
 function parseMidiJsSoundfont(text, instrument) {
   const source = String(text || '').trim();
   const assignment = `MIDI.Soundfont.${instrument} =`;
@@ -475,7 +575,7 @@ function parseMidiJsSoundfont(text, instrument) {
   }
 
   const soundfontSource = source.slice(objectStart).trim().replace(/;\s*$/u, '');
-  const soundfont = JSON5.parse(soundfontSource);
+  const soundfont = parseLooseJsonObject(soundfontSource);
   if (!soundfont || typeof soundfont !== 'object' || Array.isArray(soundfont) || !Object.keys(soundfont).length) {
     throw new Error(`SoundFont data for "${instrument}" contains no samples.`);
   }
