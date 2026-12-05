@@ -30,8 +30,8 @@ test('owner updates preserve ownerUid and createdAt, and deletes are owner-only'
   assert.match(firestore, /function immutableOwnerFields\(\)/);
   assert.match(firestore, /request\.resource\.data\.ownerUid == resource\.data\.ownerUid/);
   assert.match(firestore, /request\.resource\.data\.get\('createdAt', null\) == resource\.data\.get\('createdAt', null\)/);
-  assert.match(firestore, /allow read, delete: if owner\(uid\)/);
-  assert.match(firestore, /allow delete: if signedIn\(\) && resource\.data\.ownerUid == request\.auth\.uid/);
+  assert.match(firestore, /allow read, delete: if allowedAppId\(appId\) && owner\(uid\)/);
+  assert.match(firestore, /allow delete: if allowedAppId\(appId\) && signedIn\(\) && resource\.data\.ownerUid == request\.auth\.uid/);
 });
 
 test('public copy counter accepts exactly one increment with a unique per-user ledger', () => {
@@ -48,12 +48,14 @@ test('public copy counter accepts exactly one increment with a unique per-user l
 });
 
 test('Storage writes are owner-scoped, support immutable versioned score JSON files, and enforce size limits', () => {
-  assert.match(storage, /allow read: if isOwner\(userId\)/);
-  assert.match(storage, /allow create, update: if isOwner\(userId\)/);
+  assert.match(storage, /allow read: if allowedAppId\(appId\) && isOwner\(userId\)/);
+  assert.match(storage, /allow create, update: if allowedAppId\(appId\)\s+&& isOwner\(userId\)/);
   assert.match(storage, /fileName == 'score\.json' \|\| fileName\.matches\('\^score-\[A-Za-z0-9\._-\]\+\\\\\.json\$'\)/);
   assert.match(storage, /request\.resource\.contentType\.matches\('application\/json\(; charset=utf-8\)\?'\)/);
   assert.match(storage, /request\.resource\.size <= 20 \* 1024 \* 1024/);
   assert.match(firestore, /match \/artifacts\/\{appId\}\/users\/\{uid\}\/migrations\/\{migrationId\}/);
+  assert.match(firestore, /match \/artifacts\/\{appId\}\/users\/\{uid\}\/accountDeletions\/\{deletionId\}/);
+  assert.match(firestore, /storage_cleanup_pending/);
   // Public score JSON is consumed through the validated download URL persisted in its public summary.
   assert.match(service, /downloadUrl: await ctx\.getDownloadURL\(ref\)/);
   assert.match(service, /record\?\.contentStorage\?\.downloadUrl/);
@@ -96,4 +98,46 @@ test('index.html, robots.txt, and firebase.json allow search indexing and provid
   assert.equal(manifestJson.display, 'standalone');
   assert.ok(manifestJson.short_name.length <= 12);
 });
+
+test('Firestore & Storage rules lock appId, validate reference URLs, and isolate public Storage objects', () => {
+  assert.match(firestore, /function allowedAppId\(appId\)/);
+  assert.match(firestore, /'universe-rhythm-recorder'/);
+  assert.match(firestore, /function validReferenceItem\(item\)/);
+  assert.match(firestore, /function validReferences\(\)/);
+  assert.match(firestore, /\^https\?:\/\/\.\*/);
+  assert.match(firestore, /optionalString\('publicStoragePath',\s*600\)/);
+
+  assert.match(storage, /function allowedAppId\(appId\)/);
+  assert.match(storage, /match \/artifacts\/\{appId\}\/publicScores\/\{publicScoreId\}\/\{fileName\}/);
+  assert.match(storage, /allow read: if allowedAppId\(appId\)/);
+  assert.match(storage, /publicScoreId\.matches\('\^' \+ request\.auth\.uid \+ '_\.\*'\)/);
+});
+
+test('firebase.json sets CSP, frame protection, COOP, Permissions-Policy, and split Cache-Control headers', async () => {
+  const firebaseJson = JSON.parse(await readFile(new URL('../firebase.json', import.meta.url), 'utf8'));
+  const headers = firebaseJson?.hosting?.headers ?? [];
+  const globalHeaders = Object.fromEntries(
+    (headers.find((entry) => entry.source === '**')?.headers ?? []).map((h) => [h.key, h.value]),
+  );
+
+  assert.equal(globalHeaders['X-Frame-Options'], 'DENY');
+  assert.equal(globalHeaders['X-Content-Type-Options'], 'nosniff');
+  assert.equal(globalHeaders['Cross-Origin-Opener-Policy'], 'same-origin-allow-popups');
+  assert.match(globalHeaders['Permissions-Policy'] || '', /midi=\(self\)/);
+  assert.match(globalHeaders['Content-Security-Policy'] || '', /default-src 'self'/);
+  assert.match(globalHeaders['Content-Security-Policy'] || '', /img-src [^;]*https:\/\/www\.gstatic\.com/);
+  assert.match(globalHeaders['Content-Security-Policy'] || '', /object-src 'none'/);
+  assert.match(globalHeaders['Content-Security-Policy'] || '', /frame-ancestors 'none'/);
+
+  const swHeaders = Object.fromEntries(
+    (headers.find((entry) => entry.source === '/sw.js')?.headers ?? []).map((h) => [h.key, h.value]),
+  );
+  assert.match(swHeaders['Cache-Control'] || '', /no-store|no-cache/);
+
+  const assetHeaders = Object.fromEntries(
+    (headers.find((entry) => entry.source === '/assets/**')?.headers ?? []).map((h) => [h.key, h.value]),
+  );
+  assert.match(assetHeaders['Cache-Control'] || '', /immutable/);
+});
+
 

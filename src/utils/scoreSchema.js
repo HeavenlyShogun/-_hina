@@ -159,8 +159,8 @@ export function validateSlimTrackTuple(track, index = 0) {
     return errors;
   }
 
-  if (track.length < 4) {
-    errors.push(`tracks[${index}] tuple must have at least 4 elements [name, channel, instrumentName, programNumber].`);
+  if (track.length < 3) {
+    errors.push(`tracks[${index}] tuple must have at least 3 elements [name, channel, instrumentName, programNumber?].`);
     return errors;
   }
 

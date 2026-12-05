@@ -1,6 +1,11 @@
 import { appCheckSiteKey, appId, getFirebaseConfig, getFirebaseConfigError, initialAuthToken } from '../config/appConfig.js';
 import { DEFAULT_SCORE_NAME } from '../config/branding.js';
-import { createScoreDocument, SCORE_SOURCE_TYPES, serializeScoreContent } from '../utils/scoreDocument.js';
+import {
+  createScoreDocument,
+  sanitizeReferenceUrl,
+  SCORE_SOURCE_TYPES,
+  serializeScoreContent,
+} from '../utils/scoreDocument.js';
 
 let firebaseContextPromise;
 export const SCORE_COMPILER_VERSION = 'wind-poetry-score-compiler@2';
@@ -63,7 +68,6 @@ export function isAllowedStorageDownloadUrl(rawUrl) {
 
   return host === 'firebasestorage.googleapis.com'
     || host === 'storage.googleapis.com'
-    || host === 'storage.example'
     || host.endsWith('.firebasestorage.app')
     || host.endsWith('.appspot.com');
 }
@@ -257,8 +261,16 @@ function scoreSummaryDoc(ctx, uid, id) {
   return ctx.doc(ctx.db, 'artifacts', ctx.appId, 'users', uid, 'scoreSummaries', id);
 }
 
+function migrationsCollection(ctx, uid) {
+  return ctx.collection(ctx.db, 'artifacts', ctx.appId, 'users', uid, 'migrations');
+}
+
 function migrationDoc(ctx, uid, migrationId) {
   return ctx.doc(ctx.db, 'artifacts', ctx.appId, 'users', uid, 'migrations', migrationId);
+}
+
+function accountDeletionDoc(ctx, uid, deletionId = 'current') {
+  return ctx.doc(ctx.db, 'artifacts', ctx.appId, 'users', uid, 'accountDeletions', deletionId);
 }
 
 function publicScoreDoc(ctx, id) {
@@ -283,6 +295,14 @@ export function scoreStoragePath(ctx, uid, id, versionToken = createStorageVersi
     .slice(0, 64);
   const fileName = cleanVersion ? `score-${cleanVersion}.json` : 'score.json';
   return `artifacts/${ctx.appId}/users/${uid}/scores/${encodeURIComponent(id)}/${fileName}`;
+}
+
+export function publicScoreStoragePath(ctx, publicId, versionToken = createStorageVersionToken()) {
+  const cleanVersion = String(versionToken || '')
+    .replace(/[^A-Za-z0-9._-]/g, '')
+    .slice(0, 64);
+  const fileName = cleanVersion ? `score-${cleanVersion}.json` : 'score.json';
+  return `artifacts/${ctx.appId}/publicScores/${encodeURIComponent(publicId)}/${fileName}`;
 }
 
 function normalizeLegacyRecord(record = {}) {
@@ -332,13 +352,14 @@ function createScoreSummary(documentData = {}) {
       ? documentData.references.slice(0, 8).map((reference) => ({
         id: reference?.id,
         label: reference?.label ?? '',
-        url: reference?.url ?? '',
+        url: sanitizeReferenceUrl(reference?.url ?? ''),
         type: reference?.type ?? 'link',
       }))
       : [],
     referenceNotes: documentData.referenceNotes ?? '',
     contentLength: String(documentData.rawText ?? '').length,
     contentStorage: documentData.contentStorage ?? null,
+    publicStoragePath: documentData.publicStoragePath ?? null,
     compilerVersion: documentData.compilerVersion ?? SCORE_COMPILER_VERSION,
     copiedCount: Number(documentData.copiedCount) || 0,
     createdAt: documentData.createdAt,
@@ -482,6 +503,31 @@ async function uploadScoreRawTextToStorage(ctx, uid, documentData) {
   };
 }
 
+async function uploadPublicScoreRawTextToStorage(ctx, publicId, documentData) {
+  const versionToken = createStorageVersionToken();
+  const path = publicScoreStoragePath(ctx, publicId, versionToken);
+  const ref = ctx.storageRef(ctx.storage, path);
+  await ctx.uploadString(ref, documentData.rawText ?? '', 'raw', {
+    contentType: SCORE_STORAGE_CONTENT_TYPE,
+    customMetadata: {
+      appId: ctx.appId,
+      publicId: String(publicId),
+      versionToken,
+      visibility: 'public',
+    },
+  });
+
+  return {
+    provider: 'firebase-storage',
+    path,
+    versionToken,
+    downloadUrl: await ctx.getDownloadURL(ref),
+    contentType: SCORE_STORAGE_CONTENT_TYPE,
+    byteLength: estimateJsonBytes(documentData.rawText ?? ''),
+    storedAt: Date.now(),
+  };
+}
+
 async function prepareStoredScoreDocument(ctx, uid, title, data) {
   const { documentData, previousStoragePath } = await createScoreDocumentData(ctx, uid, title, data);
   const fullDocumentBytes = estimateJsonBytes(documentData);
@@ -593,10 +639,16 @@ export function normalizeLoadedScoreSummary(record) {
     scaleMode: record.scaleMode,
     tone: record.tone,
     reverb: record.reverb,
-    references: Array.isArray(record.references) ? record.references : [],
+    references: Array.isArray(record.references)
+      ? record.references.map((reference) => ({
+        ...reference,
+        url: sanitizeReferenceUrl(reference?.url ?? ''),
+      }))
+      : [],
     referenceNotes: record.referenceNotes ?? '',
     contentLength: Number(record.contentLength) || 0,
     copiedCount: Number(record.copiedCount) || 0,
+    publicStoragePath: record.publicStoragePath ?? null,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     sharedAt: record.sharedAt,
@@ -729,16 +781,37 @@ export async function publishScore(ctx, uid, title, data) {
     ctx.getDoc(publicScoreDoc(ctx, publicId)),
     ctx.getDoc(publicScoreSummaryDoc(ctx, publicId)),
   ]);
+  const existingPublicData = existingPublicScore.exists() ? existingPublicScore.data() : null;
+  const previousPublicStoragePath = existingPublicData?.contentStorage?.path ?? null;
   const preservedCopiedCount = existingPublicSummary.exists()
     ? Number(existingPublicSummary.data()?.copiedCount) || 0
     : 0;
   const publicScoreCreatedAt = existingPublicScore.exists()
-    ? (existingPublicScore.data()?.createdAt ?? ctx.serverTimestamp())
+    ? (existingPublicData?.createdAt ?? ctx.serverTimestamp())
     : ctx.serverTimestamp();
   const publicSummaryCreatedAt = existingPublicSummary.exists()
     ? (existingPublicSummary.data()?.createdAt ?? ctx.serverTimestamp())
     : ctx.serverTimestamp();
   const sharedAt = ctx.serverTimestamp();
+
+  // Never copy private Storage URL/token into publicScores; upload a dedicated public copy instead.
+  let publicStorageInfo = null;
+  let uploadedPublicStoragePath = null;
+  let publicRawText = storedDocumentData.rawText;
+  let publicContent = storedDocumentData.content;
+  if (storedDocumentData.contentStorage) {
+    try {
+      publicStorageInfo = await uploadPublicScoreRawTextToStorage(ctx, publicId, documentData);
+      uploadedPublicStoragePath = publicStorageInfo.path;
+      const publicStub = createStoredContentStub({ ...documentData, id: publicId }, publicStorageInfo);
+      publicRawText = publicStub;
+      publicContent = publicStub;
+    } catch (error) {
+      await cleanupUploadedStorageIfNeeded(ctx, uploadedStoragePath, previousStoragePath);
+      throw error;
+    }
+  }
+
   const publicDocumentData = {
     ...storedDocumentData,
     id: publicId,
@@ -746,6 +819,10 @@ export async function publishScore(ctx, uid, title, data) {
     privateScoreId: privateId,
     ownerUid: uid,
     isPublic: true,
+    rawText: publicRawText,
+    content: publicContent,
+    contentStorage: publicStorageInfo,
+    publicStoragePath: uploadedPublicStoragePath,
     createdAt: publicScoreCreatedAt,
     sharedAt,
     updatedAt: ctx.serverTimestamp(),
@@ -753,6 +830,8 @@ export async function publishScore(ctx, uid, title, data) {
   const publicSummaryData = createScoreSummary({
     ...summaryData,
     ...publicDocumentData,
+    contentStorage: publicStorageInfo,
+    publicStoragePath: uploadedPublicStoragePath,
     createdAt: publicSummaryCreatedAt,
     rawText: documentData.rawText,
     contentLength: String(documentData.rawText ?? '').length,
@@ -761,6 +840,7 @@ export async function publishScore(ctx, uid, title, data) {
   const privatePublicFields = {
     isPublic: true,
     publicId,
+    publicStoragePath: uploadedPublicStoragePath,
     sharedAt,
     updatedAt: ctx.serverTimestamp(),
   };
@@ -780,14 +860,19 @@ export async function publishScore(ctx, uid, title, data) {
     await batch.commit();
   } catch (error) {
     await cleanupUploadedStorageIfNeeded(ctx, uploadedStoragePath, previousStoragePath);
+    await cleanupUploadedStorageIfNeeded(ctx, uploadedPublicStoragePath, previousPublicStoragePath);
     throw error;
   }
 
   await cleanupObsoleteStorageIfNeeded(ctx, previousStoragePath, uploadedStoragePath);
+  if (previousPublicStoragePath && previousPublicStoragePath !== previousStoragePath) {
+    await cleanupObsoleteStorageIfNeeded(ctx, previousPublicStoragePath, uploadedPublicStoragePath);
+  }
 
   return {
     publicId,
     privateId,
+    publicStoragePath: uploadedPublicStoragePath,
   };
 }
 
@@ -798,18 +883,40 @@ export async function unpublishScore(ctx, uid, privateId) {
   }
   const data = snapshot.data() || {};
   const publicId = data.publicId ?? createPublicScoreId(uid, privateId);
+  const privateStoragePath = data?.contentStorage?.path ?? null;
+  let publicStoragePathToDelete = data.publicStoragePath ?? null;
+
+  if (!publicStoragePathToDelete && publicId) {
+    try {
+      const publicSnap = await ctx.getDoc(publicScoreDoc(ctx, publicId));
+      const candidatePath = publicSnap.exists() ? publicSnap.data()?.contentStorage?.path ?? null : null;
+      if (candidatePath && candidatePath !== privateStoragePath) {
+        publicStoragePathToDelete = candidatePath;
+      }
+    } catch (error) {
+      console.warn(`Could not inspect public score storage path for "${publicId}".`, error);
+    }
+  }
+
   const batch = ctx.writeBatch(ctx.db);
   batch.update(scoreDoc(ctx, uid, privateId), {
     isPublic: false,
+    publicStoragePath: null,
     updatedAt: ctx.serverTimestamp(),
   });
   batch.update(scoreSummaryDoc(ctx, uid, privateId), {
     isPublic: false,
+    publicStoragePath: null,
     updatedAt: ctx.serverTimestamp(),
   });
   batch.delete(publicScoreDoc(ctx, publicId));
   batch.delete(publicScoreSummaryDoc(ctx, publicId));
   await batch.commit();
+
+  if (publicStoragePathToDelete && publicStoragePathToDelete !== privateStoragePath) {
+    await deleteStoragePathsWithRetry(ctx, [publicStoragePathToDelete], 1);
+  }
+
   return true;
 }
 
@@ -858,11 +965,27 @@ export async function copyPublicScoreToUser(ctx, uid, publicId) {
 
 export const MAX_FIRESTORE_BATCH_OPERATIONS = 400;
 
+export const ACCOUNT_DELETION_STATES = Object.freeze({
+  PREFLIGHT: 'preflight',
+  REAUTH_REQUIRED: 'reauth_required',
+  PENDING: 'pending',
+  DELETING_FIRESTORE: 'deleting_firestore',
+  DELETING_STORAGE: 'deleting_storage',
+  STORAGE_CLEANUP_PENDING: 'storage_cleanup_pending',
+  DELETING_AUTH: 'deleting_auth',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+});
+
+const inFlightAccountDeletions = new Set();
+
 export async function commitChunkedOperations(ctx, operations = [], chunkSize = MAX_FIRESTORE_BATCH_OPERATIONS) {
   const safeChunkSize = Math.max(1, Math.min(500, Number(chunkSize) || MAX_FIRESTORE_BATCH_OPERATIONS));
+  const totalBatches = Math.ceil(operations.length / safeChunkSize);
   let committedBatches = 0;
 
   for (let offset = 0; offset < operations.length; offset += safeChunkSize) {
+    const batchIndex = Math.floor(offset / safeChunkSize);
     const slice = operations.slice(offset, offset + safeChunkSize);
     const batch = ctx.writeBatch(ctx.db);
     for (const op of slice) {
@@ -874,8 +997,17 @@ export async function commitChunkedOperations(ctx, operations = [], chunkSize = 
         batch.delete(op.ref);
       }
     }
-    await batch.commit();
-    committedBatches += 1;
+    try {
+      await batch.commit();
+      committedBatches += 1;
+    } catch (error) {
+      const wrapped = error instanceof Error ? error : new Error(String(error || 'Firestore batch commit failed'));
+      wrapped.committedBatches = committedBatches;
+      wrapped.failedBatchIndex = batchIndex;
+      wrapped.totalBatches = totalBatches;
+      wrapped.partialFailure = committedBatches > 0;
+      throw wrapped;
+    }
   }
 
   return committedBatches;
@@ -886,6 +1018,16 @@ export async function deleteScore(ctx, uid, id) {
   const data = snapshot.exists() ? snapshot.data() : null;
   const storagePath = data?.contentStorage?.path ?? null;
   const publicId = data?.publicId ?? (data?.isPublic ? createPublicScoreId(uid, id) : null);
+  let publicStoragePathToDelete = data?.publicStoragePath ?? null;
+
+  if (!publicStoragePathToDelete && publicId) {
+    try {
+      const publicSnap = await ctx.getDoc(publicScoreDoc(ctx, publicId));
+      publicStoragePathToDelete = publicSnap.exists() ? publicSnap.data()?.contentStorage?.path ?? null : null;
+    } catch {
+      publicStoragePathToDelete = null;
+    }
+  }
 
   const batch = ctx.writeBatch(ctx.db);
   batch.delete(scoreDoc(ctx, uid, id));
@@ -896,28 +1038,121 @@ export async function deleteScore(ctx, uid, id) {
   }
   await batch.commit();
 
-  if (storagePath) {
-    await ctx.deleteObject(ctx.storageRef(ctx.storage, storagePath)).catch((error) => {
-      console.warn(`Firebase Storage score cleanup failed for "${storagePath}".`, error);
-    });
+  const pathsToDelete = [storagePath, publicStoragePathToDelete].filter(Boolean);
+  if (pathsToDelete.length > 0) {
+    await deleteStoragePathsWithRetry(ctx, pathsToDelete, 1);
   }
+}
+
+async function deleteStoragePathsWithRetry(ctx, storagePaths = [], retryCount = 1) {
+  const uniquePaths = Array.from(new Set((storagePaths || []).filter(Boolean)));
+  if (!uniquePaths.length) {
+    return {
+      deletedStoragePaths: [],
+      failedStoragePaths: [],
+      storageErrors: [],
+    };
+  }
+
+  if (typeof ctx.deleteObject !== 'function' || typeof ctx.storageRef !== 'function') {
+    return {
+      deletedStoragePaths: [],
+      failedStoragePaths: uniquePaths,
+      storageErrors: uniquePaths.map((path) => ({
+        path,
+        code: 'storage-client-unavailable',
+        message: 'Firebase Storage deleteObject is unavailable.',
+      })),
+    };
+  }
+
+  const maxAttempts = Math.max(1, Number(retryCount) + 1);
+  const deletedStoragePaths = [];
+  const failedStoragePaths = [];
+  const storageErrors = [];
+
+  for (const storagePath of uniquePaths) {
+    let lastError = null;
+    let deleted = false;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      try {
+        await ctx.deleteObject(ctx.storageRef(ctx.storage, storagePath));
+        deleted = true;
+        break;
+      } catch (error) {
+        const code = String(error?.code ?? '');
+        if (code === 'storage/object-not-found') {
+          deleted = true;
+          break;
+        }
+        lastError = error;
+      }
+    }
+
+    if (deleted) {
+      deletedStoragePaths.push(storagePath);
+    } else {
+      console.warn(`Firebase Storage score cleanup failed for "${storagePath}".`, lastError);
+      failedStoragePaths.push(storagePath);
+      storageErrors.push({
+        path: storagePath,
+        code: String(lastError?.code ?? 'storage-delete-failed'),
+        message: String(lastError?.message || lastError || 'Storage delete failed'),
+      });
+    }
+  }
+
+  return {
+    deletedStoragePaths,
+    failedStoragePaths,
+    storageErrors,
+  };
 }
 
 export async function deleteScoresInBatches(ctx, uid, scoreIds = [], options = {}) {
   const requireCompleteEnumeration = Boolean(options.requireCompleteEnumeration);
+  const includeMigrations = Boolean(options.includeMigrations);
+  const extraStoragePaths = Array.isArray(options.extraStoragePaths)
+    ? options.extraStoragePaths.filter(Boolean)
+    : [];
   const discoveredIds = new Set(requireCompleteEnumeration ? [] : (scoreIds || []).filter(Boolean));
+  const prefetchedScoreData = new Map();
+  const discoveredMigrationIds = new Set();
+
+  options.onStageChange?.('enumerating');
 
   if (typeof ctx.getDocs === 'function' && typeof ctx.collection === 'function') {
     try {
-      const [scoreSnap, summarySnap] = await Promise.all([
+      const queries = [
         ctx.getDocs(scoreCollection(ctx, uid)),
         ctx.getDocs(scoreSummaryCollection(ctx, uid)),
-      ]);
+      ];
+      if (includeMigrations) {
+        queries.push(
+          Promise.resolve(ctx.getDocs(migrationsCollection(ctx, uid))).catch(() => ({ docs: [] })),
+        );
+      }
+      const [scoreSnap, summarySnap, migrationSnap] = await Promise.all(queries);
       scoreSnap?.docs?.forEach((docSnap) => {
-        if (docSnap?.id) discoveredIds.add(docSnap.id);
+        if (docSnap?.id) {
+          discoveredIds.add(docSnap.id);
+          if (typeof docSnap.data === 'function') {
+            prefetchedScoreData.set(docSnap.id, docSnap.data() || null);
+          }
+        }
       });
       summarySnap?.docs?.forEach((docSnap) => {
-        if (docSnap?.id) discoveredIds.add(docSnap.id);
+        if (docSnap?.id) {
+          discoveredIds.add(docSnap.id);
+          if (!prefetchedScoreData.has(docSnap.id) && typeof docSnap.data === 'function') {
+            prefetchedScoreData.set(docSnap.id, docSnap.data() || null);
+          }
+        }
+      });
+      migrationSnap?.docs?.forEach((docSnap) => {
+        if (docSnap?.id) {
+          discoveredMigrationIds.add(docSnap.id);
+        }
       });
       if (requireCompleteEnumeration) {
         (scoreIds || []).filter(Boolean).forEach((id) => discoveredIds.add(id));
@@ -926,6 +1161,7 @@ export async function deleteScoresInBatches(ctx, uid, scoreIds = [], options = {
       if (requireCompleteEnumeration) {
         const abortError = new Error('無法取得完整的雲端待刪資料清單，為避免殘留未清理的雲端譜面，已中止刪除流程。');
         abortError.code = error?.code || 'enumeration-failed';
+        abortError.dataPreserved = true;
         abortError.cause = error;
         throw abortError;
       }
@@ -934,32 +1170,31 @@ export async function deleteScoresInBatches(ctx, uid, scoreIds = [], options = {
   } else if (requireCompleteEnumeration) {
     const abortError = new Error('目前連線環境不支援完整枚舉雲端曲庫，已中止帳號刪除流程。');
     abortError.code = 'enumeration-unavailable';
+    abortError.dataPreserved = true;
     throw abortError;
   }
 
   const uniqueIds = Array.from(discoveredIds);
-  if (!uniqueIds.length) {
-    return {
-      status: 'completed',
-      deletedCount: 0,
-      deletedScoreIds: [],
-      pendingScoreIds: [],
-      committedBatches: 0,
-      failedStoragePaths: [],
-    };
-  }
-
   const operations = [];
-  const storagePaths = [];
+  const storagePaths = [...extraStoragePaths];
 
   for (const id of uniqueIds) {
-    const snapshot = await ctx.getDoc(scoreDoc(ctx, uid, id));
-    const data = snapshot.exists() ? snapshot.data() : null;
+    let data;
+    if (prefetchedScoreData.has(id)) {
+      data = prefetchedScoreData.get(id);
+    } else {
+      const snapshot = await ctx.getDoc(scoreDoc(ctx, uid, id));
+      data = snapshot.exists() ? snapshot.data() : null;
+    }
     const storagePath = data?.contentStorage?.path ?? null;
+    const publicStoragePath = data?.publicStoragePath ?? null;
     const publicId = data?.publicId ?? (data?.isPublic ? createPublicScoreId(uid, id) : null);
 
     if (storagePath) {
       storagePaths.push(storagePath);
+    }
+    if (publicStoragePath) {
+      storagePaths.push(publicStoragePath);
     }
 
     operations.push({ type: 'delete', ref: scoreDoc(ctx, uid, id) });
@@ -970,31 +1205,54 @@ export async function deleteScoresInBatches(ctx, uid, scoreIds = [], options = {
     }
   }
 
-  const committedBatches = await commitChunkedOperations(
-    ctx,
-    operations,
-    options.maxBatchOperations ?? MAX_FIRESTORE_BATCH_OPERATIONS,
-  );
-
-  const failedStoragePaths = [];
-  for (const storagePath of storagePaths) {
-    if (typeof ctx.deleteObject === 'function' && typeof ctx.storageRef === 'function') {
-      try {
-        await ctx.deleteObject(ctx.storageRef(ctx.storage, storagePath));
-      } catch (error) {
-        console.warn(`Firebase Storage score cleanup failed for "${storagePath}".`, error);
-        failedStoragePaths.push(storagePath);
-      }
-    }
+  for (const migrationId of discoveredMigrationIds) {
+    operations.push({ type: 'delete', ref: migrationDoc(ctx, uid, migrationId) });
   }
 
+  const uniqueStoragePaths = Array.from(new Set(storagePaths));
+  options.onStoragePathsDiscovered?.(uniqueStoragePaths);
+
+  if (!uniqueIds.length && !uniqueStoragePaths.length && !discoveredMigrationIds.size) {
+    return {
+      status: 'completed',
+      deletedCount: 0,
+      deletedScoreIds: [],
+      pendingScoreIds: [],
+      committedBatches: 0,
+      deletedStoragePaths: [],
+      failedStoragePaths: [],
+      storageErrors: [],
+    };
+  }
+
+  let committedBatches = 0;
+  if (operations.length > 0) {
+    options.onStageChange?.(ACCOUNT_DELETION_STATES.DELETING_FIRESTORE);
+    committedBatches = await commitChunkedOperations(
+      ctx,
+      operations,
+      options.maxBatchOperations ?? MAX_FIRESTORE_BATCH_OPERATIONS,
+    );
+  }
+
+  options.onStageChange?.(ACCOUNT_DELETION_STATES.DELETING_STORAGE);
+  const storageCleanup = await deleteStoragePathsWithRetry(
+    ctx,
+    uniqueStoragePaths,
+    options.storageRetryCount ?? 1,
+  );
+
   return {
-    status: failedStoragePaths.length > 0 ? 'completed_with_storage_warnings' : 'completed',
+    status: storageCleanup.failedStoragePaths.length > 0
+      ? ACCOUNT_DELETION_STATES.STORAGE_CLEANUP_PENDING
+      : 'completed',
     deletedCount: uniqueIds.length,
     deletedScoreIds: uniqueIds,
     pendingScoreIds: [],
     committedBatches,
-    failedStoragePaths,
+    deletedStoragePaths: storageCleanup.deletedStoragePaths,
+    failedStoragePaths: storageCleanup.failedStoragePaths,
+    storageErrors: storageCleanup.storageErrors,
   };
 }
 
@@ -1043,10 +1301,18 @@ async function collectAnonymousScoresForMigration(ctx, uid) {
   return loaded;
 }
 
-async function persistMigrationRecord(ctx, targetUid, migrationReport) {
-  if (!ctx?.setDoc || !ctx?.doc || !targetUid || !migrationReport?.migrationId) {
-    return;
+export async function persistMigrationRecord(ctx, targetUid, migrationReport) {
+  if (!targetUid || !migrationReport?.migrationId) {
+    const invalidError = new Error('遷移紀錄缺少必要識別資訊，已中止遷移寫入。');
+    invalidError.code = 'migration-ledger-invalid';
+    throw invalidError;
   }
+  if (typeof ctx?.setDoc !== 'function' || typeof ctx?.doc !== 'function') {
+    const unavailableError = new Error('無法寫入雲端遷移狀態紀錄，為避免資料遺漏已中止遷移。');
+    unavailableError.code = 'migration-ledger-unavailable';
+    throw unavailableError;
+  }
+
   try {
     await ctx.setDoc(
       migrationDoc(ctx, targetUid, migrationReport.migrationId),
@@ -1057,21 +1323,60 @@ async function persistMigrationRecord(ctx, targetUid, migrationReport) {
       },
     );
   } catch (error) {
-    console.warn('Could not persist migration ledger document.', error);
+    const wrapped = new Error('無法寫入帳號遷移紀錄，為避免遷移狀態遺失已中止流程，請稍後重試。');
+    wrapped.code = error?.code || 'migration-ledger-write-failed';
+    wrapped.migrationReport = migrationReport;
+    wrapped.cause = error;
+    throw wrapped;
   }
 }
 
-export async function executeAnonymousScoreMigration(ctx, sourceAnonymousUid, targetUid, anonymousScores = []) {
-  const migrationId = `anon_${sourceAnonymousUid}_to_${targetUid}`;
-  const items = anonymousScores.map((score) => ({
-    sourceScoreId: score.id || 'score',
-    targetScoreId: `${score.id || 'score'}-migrated-${sourceAnonymousUid.slice(0, 6)}`,
-    title: score.title || DEFAULT_SCORE_NAME,
-    wasPublic: Boolean(score.isPublic),
-    sourcePublicId: score.publicId || null,
-    status: 'pending',
-    error: null,
-  }));
+async function readExistingMigrationRecord(ctx, targetUid, migrationId) {
+  if (typeof ctx?.getDoc !== 'function' || typeof ctx?.doc !== 'function') {
+    return null;
+  }
+  try {
+    const snap = await ctx.getDoc(migrationDoc(ctx, targetUid, migrationId));
+    return snap?.exists?.() ? snap.data() : null;
+  } catch (error) {
+    const wrapped = new Error('無法讀取既有遷移紀錄，為避免重複建立譜面已中止遷移重試。');
+    wrapped.code = error?.code || 'migration-ledger-read-failed';
+    wrapped.cause = error;
+    throw wrapped;
+  }
+}
+
+export async function executeAnonymousScoreMigration(ctx, sourceAnonymousUid, targetUid, anonymousScores = [], options = {}) {
+  const migrationId = options.migrationId || `anon_${sourceAnonymousUid}_to_${targetUid}`;
+  const existingLedger = await readExistingMigrationRecord(ctx, targetUid, migrationId);
+  const existingItemsBySourceId = new Map(
+    (Array.isArray(existingLedger?.items) ? existingLedger.items : [])
+      .filter((entry) => entry?.sourceScoreId)
+      .map((entry) => [entry.sourceScoreId, entry]),
+  );
+
+  const items = anonymousScores.map((score) => {
+    const sourceScoreId = score.id || 'score';
+    const previous = existingItemsBySourceId.get(sourceScoreId);
+    const alreadyCompleted = previous?.status === 'completed';
+
+    return {
+      sourceScoreId,
+      targetScoreId: previous?.targetScoreId || `${sourceScoreId}-migrated-${sourceAnonymousUid.slice(0, 6)}`,
+      title: score.title || previous?.title || DEFAULT_SCORE_NAME,
+      wasPublic: Boolean(score.isPublic ?? previous?.wasPublic),
+      sourcePublicId: score.publicId || previous?.sourcePublicId || null,
+      targetPublicId: previous?.targetPublicId || null,
+      status: alreadyCompleted ? 'completed' : 'pending',
+      error: alreadyCompleted ? null : null,
+      completedAt: alreadyCompleted ? (previous.completedAt ?? new Date().toISOString()) : null,
+    };
+  });
+
+  const recomputeCounts = (report) => {
+    report.completedCount = report.items.filter((entry) => entry.status === 'completed').length;
+    report.failedCount = report.items.filter((entry) => entry.status === 'failed').length;
+  };
 
   const migrationReport = {
     migrationId,
@@ -1081,10 +1386,20 @@ export async function executeAnonymousScoreMigration(ctx, sourceAnonymousUid, ta
     totalCount: items.length,
     completedCount: 0,
     failedCount: 0,
+    completedAt: null,
     items,
   };
+  recomputeCounts(migrationReport);
 
   if (items.length === 0) {
+    migrationReport.completedAt = new Date().toISOString();
+    await persistMigrationRecord(ctx, targetUid, migrationReport);
+    return migrationReport;
+  }
+
+  if (migrationReport.completedCount === items.length) {
+    migrationReport.status = 'completed';
+    migrationReport.completedAt = existingLedger?.completedAt ?? new Date().toISOString();
     await persistMigrationRecord(ctx, targetUid, migrationReport);
     return migrationReport;
   }
@@ -1095,7 +1410,14 @@ export async function executeAnonymousScoreMigration(ctx, sourceAnonymousUid, ta
   for (let index = 0; index < anonymousScores.length; index += 1) {
     const score = anonymousScores[index];
     const item = migrationReport.items[index];
+
+    // Idempotent retry: skip items already marked completed in the persisted migration ledger
+    if (item.status === 'completed') {
+      continue;
+    }
+
     item.status = 'in_progress';
+    item.error = null;
 
     try {
       const payload = {
@@ -1120,15 +1442,22 @@ export async function executeAnonymousScoreMigration(ctx, sourceAnonymousUid, ta
 
       item.status = 'completed';
       item.error = null;
-      migrationReport.completedCount += 1;
+      item.completedAt = new Date().toISOString();
     } catch (error) {
       item.status = 'failed';
       item.error = String(error?.message || error || 'Migration failed');
-      migrationReport.failedCount += 1;
+      item.completedAt = null;
     }
+
+    recomputeCounts(migrationReport);
+    await persistMigrationRecord(ctx, targetUid, migrationReport);
   }
 
+  recomputeCounts(migrationReport);
   migrationReport.status = migrationReport.failedCount > 0 ? 'failed' : 'completed';
+  migrationReport.completedAt = migrationReport.status === 'completed'
+    ? new Date().toISOString()
+    : null;
   await persistMigrationRecord(ctx, targetUid, migrationReport);
 
   if (migrationReport.failedCount > 0) {
@@ -1174,11 +1503,15 @@ export async function linkOrSignInWithGoogle(ctx) {
       const code = String(error?.code ?? '');
       if (code === 'auth/credential-already-in-use' || code === 'auth/email-already-in-use') {
         const anonymousScores = await collectAnonymousScoresForMigration(ctx, anonymousUid);
+        const unpublishedPublicScores = [];
         // Unpublish old anonymous public copies while still authenticated as anonymousUid
         for (const score of anonymousScores) {
           if (score.isPublic && score.id) {
             try {
-              await unpublishScore(ctx, anonymousUid, score.id);
+              const removed = await unpublishScore(ctx, anonymousUid, score.id);
+              if (removed) {
+                unpublishedPublicScores.push(score);
+              }
             } catch (unpubError) {
               console.warn(`Could not unpublish old anonymous score "${score.id}" before switch.`, unpubError);
             }
@@ -1198,6 +1531,19 @@ export async function linkOrSignInWithGoogle(ctx) {
           }
           return nextUser;
         } catch (signInError) {
+          // If signInWithPopup itself failed while still authenticated as anonymousUid, restore unpublished copies
+          if (ctx.auth?.currentUser?.uid === anonymousUid && unpublishedPublicScores.length > 0) {
+            for (const score of unpublishedPublicScores) {
+              try {
+                await publishScore(ctx, anonymousUid, score.title || DEFAULT_SCORE_NAME, {
+                  ...score,
+                  isPublic: true,
+                });
+              } catch (restoreError) {
+                console.warn(`Could not restore anonymous public score "${score.id}" after cancelled sign-in.`, restoreError);
+              }
+            }
+          }
           throw normalizeGoogleAuthError(signInError);
         }
       }
@@ -1228,11 +1574,53 @@ function isSessionFreshForAccountDeletion(currentUser, maxAgeMs = RECENT_LOGIN_M
   return (Date.now() - parsedTime) <= maxAgeMs;
 }
 
+async function readPendingAccountDeletionLedger(ctx, uid, deletionId) {
+  if (typeof ctx?.getDoc !== 'function' || typeof ctx?.doc !== 'function') {
+    return null;
+  }
+  try {
+    const snap = await ctx.getDoc(accountDeletionDoc(ctx, uid, deletionId));
+    return snap?.exists?.() ? snap.data() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function persistAccountDeletionLedger(ctx, uid, deletionJob) {
+  if (typeof ctx?.setDoc !== 'function' || typeof ctx?.doc !== 'function') {
+    return false;
+  }
+  try {
+    await ctx.setDoc(accountDeletionDoc(ctx, uid, deletionJob.deletionId), {
+      ...deletionJob,
+      uid,
+      updatedAt: ctx.serverTimestamp ? ctx.serverTimestamp() : Date.now(),
+    });
+    return true;
+  } catch (error) {
+    console.warn('Could not persist account deletion cleanup ledger.', error);
+    return false;
+  }
+}
+
+async function removeAccountDeletionLedger(ctx, uid, deletionId) {
+  if (typeof ctx?.deleteDoc !== 'function' || typeof ctx?.doc !== 'function') {
+    return;
+  }
+  try {
+    await ctx.deleteDoc(accountDeletionDoc(ctx, uid, deletionId));
+  } catch {
+    // Ignore if ledger doc does not exist or cannot be removed
+  }
+}
+
 export async function ensureCanDeleteUserAccount(ctx, uid, options = {}) {
   const currentUser = ctx.auth?.currentUser;
   if (!currentUser || currentUser.uid !== uid) {
     const mismatchError = new Error('目前登入的使用者身分與待刪除帳號不一致，已中止刪除流程。');
     mismatchError.code = 'auth/user-mismatch';
+    mismatchError.dataPreserved = true;
+    mismatchError.deletionState = ACCOUNT_DELETION_STATES.FAILED;
     throw mismatchError;
   }
 
@@ -1240,6 +1628,7 @@ export async function ensureCanDeleteUserAccount(ctx, uid, options = {}) {
     || !isSessionFreshForAccountDeletion(currentUser, options.maxAuthAgeMs ?? RECENT_LOGIN_MAX_AGE_MS);
 
   if (needsReauth && !currentUser.isAnonymous) {
+    options.onStateChange?.(ACCOUNT_DELETION_STATES.REAUTH_REQUIRED);
     if (typeof ctx.reauthenticateWithPopup === 'function' && ctx.GoogleAuthProvider) {
       try {
         await ctx.reauthenticateWithPopup(currentUser, new ctx.GoogleAuthProvider());
@@ -1247,51 +1636,223 @@ export async function ensureCanDeleteUserAccount(ctx, uid, options = {}) {
         const wrapped = new Error('刪除帳號前需要重新驗證 Google 身分；驗證未完成，雲端譜面資料仍完整保留。');
         wrapped.code = error?.code || 'auth/requires-recent-login';
         wrapped.dataPreserved = true;
+        wrapped.deletionState = ACCOUNT_DELETION_STATES.FAILED;
+        wrapped.cause = error;
         throw wrapped;
       }
-    } else {
-      const staleError = new Error('刪除帳號需要近期登入驗證；為保護您的資料，在完成重新登入驗證前不會清除任何雲端譜面。');
-      staleError.code = 'auth/requires-recent-login';
-      staleError.dataPreserved = true;
-      throw staleError;
+
+      const verifiedUser = ctx.auth?.currentUser ?? currentUser;
+      if (!verifiedUser || verifiedUser.uid !== uid) {
+        const mismatchAfterReauth = new Error('重新驗證後的帳號身分與待刪除帳號不一致，已中止刪除流程。');
+        mismatchAfterReauth.code = 'auth/user-mismatch';
+        mismatchAfterReauth.dataPreserved = true;
+        mismatchAfterReauth.deletionState = ACCOUNT_DELETION_STATES.FAILED;
+        throw mismatchAfterReauth;
+      }
+      return verifiedUser;
     }
+
+    const staleError = new Error('刪除帳號需要近期登入驗證；為保護您的資料，在完成重新登入驗證前不會清除任何雲端譜面。');
+    staleError.code = 'auth/requires-recent-login';
+    staleError.dataPreserved = true;
+    staleError.deletionState = ACCOUNT_DELETION_STATES.FAILED;
+    throw staleError;
   }
 
   return currentUser;
 }
 
 export async function deleteUserAccountAndData(ctx, uid, scoreIds = [], options = {}) {
-  // Step 1 & 2: Verify user identity and recent login readiness BEFORE touching any cloud data
-  const currentUser = await ensureCanDeleteUserAccount(ctx, uid, options);
-
-  // Step 3: Enumerate complete cloud score list and clean up in batches (aborts if enumeration fails)
-  const cleanupResult = await deleteScoresInBatches(ctx, uid, scoreIds, {
-    ...options,
-    requireCompleteEnumeration: options.requireCompleteEnumeration ?? true,
-  });
-
-  // Step 4: Delete Firebase Auth user account (with reauth retry if available)
-  if (typeof ctx.deleteUser === 'function') {
-    try {
-      await ctx.deleteUser(currentUser);
-    } catch (error) {
-      const code = String(error?.code ?? '');
-      if (code === 'auth/requires-recent-login') {
-        if (typeof ctx.reauthenticateWithPopup === 'function' && ctx.GoogleAuthProvider) {
-          await ctx.reauthenticateWithPopup(currentUser, new ctx.GoogleAuthProvider());
-          await ctx.deleteUser(currentUser);
-          return cleanupResult;
-        }
-        const wrapped = new Error('雲端譜面資料已清除；但刪除帳號需要近期登入驗證，請重新登入 Google 帳號後再按一次刪除帳號。');
-        wrapped.code = code;
-        wrapped.cleanupResult = cleanupResult;
-        throw wrapped;
-      }
-      throw error;
-    }
+  const lockKey = `${ctx?.appId || 'default'}:${uid || ''}`;
+  if (inFlightAccountDeletions.has(lockKey)) {
+    const dupError = new Error('帳號刪除流程正在進行中，請勿重複觸發。');
+    dupError.code = 'account-deletion-in-progress';
+    dupError.dataPreserved = true;
+    dupError.deletionState = ACCOUNT_DELETION_STATES.PENDING;
+    throw dupError;
   }
 
-  return cleanupResult;
+  inFlightAccountDeletions.add(lockKey);
+  const deletionId = options.deletionId || 'current';
+  const deletionJob = {
+    deletionId,
+    uid,
+    state: ACCOUNT_DELETION_STATES.PREFLIGHT,
+    stateHistory: [ACCOUNT_DELETION_STATES.PREFLIGHT],
+    firestoreDeleted: false,
+    storageDeleted: false,
+    authDeleted: false,
+    deletedCount: 0,
+    deletedScoreIds: [],
+    committedBatches: 0,
+    pendingStoragePaths: [],
+    failedStoragePaths: [],
+    lastError: null,
+  };
+
+  const transition = (nextState) => {
+    if (deletionJob.state !== nextState) {
+      deletionJob.state = nextState;
+      deletionJob.stateHistory.push(nextState);
+      options.onStateChange?.(nextState, { ...deletionJob });
+    }
+  };
+
+  try {
+    // Step 1: Preflight & reauthentication BEFORE touching any cloud data
+    const currentUser = await ensureCanDeleteUserAccount(ctx, uid, {
+      ...options,
+      onStateChange: transition,
+    });
+
+    // Step 2: Recover any previously pending Storage cleanup paths from an earlier interrupted deletion
+    transition(ACCOUNT_DELETION_STATES.PENDING);
+    const existingLedger = await readPendingAccountDeletionLedger(ctx, uid, deletionId);
+    const priorPendingStoragePaths = Array.isArray(existingLedger?.pendingStoragePaths)
+      ? existingLedger.pendingStoragePaths.filter(Boolean)
+      : [];
+
+    // Step 3 & 4: Enumerate all cloud data, delete Firestore batches, then delete Storage objects
+    let discoveredStoragePaths = [...priorPendingStoragePaths];
+    let cleanupResult;
+    try {
+      cleanupResult = await deleteScoresInBatches(ctx, uid, scoreIds, {
+        ...options,
+        includeMigrations: true,
+        extraStoragePaths: priorPendingStoragePaths,
+        requireCompleteEnumeration: options.requireCompleteEnumeration ?? true,
+        onStoragePathsDiscovered: (paths) => {
+          discoveredStoragePaths = paths;
+          deletionJob.pendingStoragePaths = [...paths];
+        },
+        onStageChange: (stage) => {
+          if (stage === ACCOUNT_DELETION_STATES.DELETING_FIRESTORE) {
+            transition(ACCOUNT_DELETION_STATES.DELETING_FIRESTORE);
+          } else if (stage === ACCOUNT_DELETION_STATES.DELETING_STORAGE) {
+            deletionJob.firestoreDeleted = true;
+            transition(ACCOUNT_DELETION_STATES.DELETING_STORAGE);
+          }
+        },
+      });
+    } catch (batchError) {
+      transition(ACCOUNT_DELETION_STATES.FAILED);
+      deletionJob.committedBatches = Number(batchError?.committedBatches) || 0;
+      deletionJob.lastError = String(batchError?.message || batchError || 'Firestore deletion failed');
+      deletionJob.pendingStoragePaths = discoveredStoragePaths;
+      if (batchError?.partialFailure) {
+        await persistAccountDeletionLedger(ctx, uid, deletionJob);
+      }
+      batchError.deletionState = deletionJob.state;
+      batchError.stateHistory = [...deletionJob.stateHistory];
+      batchError.deletionJob = { ...deletionJob };
+      batchError.authDeleted = false;
+      throw batchError;
+    }
+
+    deletionJob.firestoreDeleted = true;
+    deletionJob.deletedCount = cleanupResult.deletedCount;
+    deletionJob.deletedScoreIds = [...cleanupResult.deletedScoreIds];
+    deletionJob.committedBatches = cleanupResult.committedBatches;
+    deletionJob.failedStoragePaths = [...cleanupResult.failedStoragePaths];
+    deletionJob.pendingStoragePaths = [...cleanupResult.failedStoragePaths];
+
+    // Step 4b: If ANY Storage objects failed to delete, persist pending cleanup ledger and DO NOT delete Auth!
+    if (cleanupResult.failedStoragePaths.length > 0) {
+      transition(ACCOUNT_DELETION_STATES.STORAGE_CLEANUP_PENDING);
+      deletionJob.storageDeleted = false;
+      deletionJob.authDeleted = false;
+      deletionJob.lastError = `Failed to delete ${cleanupResult.failedStoragePaths.length} Storage object(s).`;
+      const ledgerPersisted = await persistAccountDeletionLedger(ctx, uid, deletionJob);
+
+      const storageError = new Error(
+        `雲端資料庫譜面已刪除，但有 ${cleanupResult.failedStoragePaths.length} 個 Storage 檔案尚未清理完成；已記錄待清理清單並保留帳號登入狀態，請重試刪除以完成清理。`,
+      );
+      storageError.code = 'storage-cleanup-pending';
+      storageError.deletionState = ACCOUNT_DELETION_STATES.STORAGE_CLEANUP_PENDING;
+      storageError.stateHistory = [...deletionJob.stateHistory];
+      storageError.recoverable = true;
+      storageError.ledgerPersisted = ledgerPersisted;
+      storageError.firestoreDeleted = true;
+      storageError.storageDeleted = false;
+      storageError.authDeleted = false;
+      storageError.failedStoragePaths = [...cleanupResult.failedStoragePaths];
+      storageError.cleanupResult = cleanupResult;
+      storageError.deletionJob = { ...deletionJob };
+      throw storageError;
+    }
+
+    deletionJob.storageDeleted = true;
+    deletionJob.pendingStoragePaths = [];
+
+    // Remove any previously persisted deletion ledger before removing the Auth account
+    if (existingLedger) {
+      await removeAccountDeletionLedger(ctx, uid, deletionId);
+    }
+
+    // Step 5: Delete Firebase Auth user account (with reauth retry if required)
+    transition(ACCOUNT_DELETION_STATES.DELETING_AUTH);
+    if (typeof ctx.deleteUser === 'function') {
+      try {
+        await ctx.deleteUser(currentUser);
+      } catch (error) {
+        let authDeleteError = error;
+        const code = String(authDeleteError?.code ?? '');
+        let deletedAfterReauth = false;
+        if (code === 'auth/requires-recent-login' && typeof ctx.reauthenticateWithPopup === 'function' && ctx.GoogleAuthProvider) {
+          transition(ACCOUNT_DELETION_STATES.REAUTH_REQUIRED);
+          try {
+            await ctx.reauthenticateWithPopup(currentUser, new ctx.GoogleAuthProvider());
+            transition(ACCOUNT_DELETION_STATES.DELETING_AUTH);
+            await ctx.deleteUser(currentUser);
+            deletedAfterReauth = true;
+          } catch (retryError) {
+            authDeleteError = retryError;
+          }
+        }
+
+        if (!deletedAfterReauth) {
+          transition(ACCOUNT_DELETION_STATES.FAILED);
+          deletionJob.authDeleted = false;
+          deletionJob.lastError = String(authDeleteError?.message || authDeleteError || 'Firebase Auth deleteUser failed');
+          await persistAccountDeletionLedger(ctx, uid, deletionJob);
+
+          const finalCode = String(authDeleteError?.code ?? 'auth-delete-failed');
+          const wrapped = new Error(
+            finalCode === 'auth/requires-recent-login'
+              ? '雲端譜面資料與檔案已清除；但刪除帳號需要近期登入驗證，請重新登入 Google 帳號後再按一次刪除帳號。'
+              : '雲端譜面資料與檔案已清除，但刪除 Firebase 帳號失敗，請稍後重試刪除帳號。',
+          );
+          wrapped.code = finalCode;
+          wrapped.deletionState = ACCOUNT_DELETION_STATES.FAILED;
+          wrapped.stateHistory = [...deletionJob.stateHistory];
+          wrapped.firestoreDeleted = true;
+          wrapped.storageDeleted = true;
+          wrapped.authDeleted = false;
+          wrapped.cleanupResult = cleanupResult;
+          wrapped.deletionJob = { ...deletionJob };
+          wrapped.cause = authDeleteError;
+          throw wrapped;
+        }
+      }
+    }
+
+    deletionJob.authDeleted = true;
+    transition(ACCOUNT_DELETION_STATES.COMPLETED);
+
+    return {
+      ...cleanupResult,
+      status: ACCOUNT_DELETION_STATES.COMPLETED,
+      state: ACCOUNT_DELETION_STATES.COMPLETED,
+      deletionState: ACCOUNT_DELETION_STATES.COMPLETED,
+      stateHistory: [...deletionJob.stateHistory],
+      firestoreDeleted: true,
+      storageDeleted: true,
+      authDeleted: true,
+      deletionJob: { ...deletionJob },
+    };
+  } finally {
+    inFlightAccountDeletions.delete(lockKey);
+  }
 }
 
 

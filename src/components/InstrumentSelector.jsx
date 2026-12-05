@@ -8,8 +8,9 @@ import {
   getInstrumentDefinition,
   listAvailableInstruments,
 } from '../constants/instruments';
-import audioEngine, { soundfontNameFromMidiInstrument } from '../services/audioEngine';
+import audioEngine from '../services/audioEngine';
 import { BAND_PRESETS, BAND_SLOT_FAMILIES, SOLO_PITCH_MODES } from '../utils/scoreModeFilter';
+import { getScoreTracks } from '../utils/scoreTracks';
 
 const ICONS = {
   'audio-lines': AudioLines,
@@ -46,73 +47,6 @@ const BAND_PARTS = [
   { id: 'drums', label: 'Drums 爵士鼓組', sampleSet: 'pearl-acoustic-drums', testNote: 'C2' },
 ];
 const BAND_SLOT_LABELS = ['Melody', 'Chords', 'Bass', 'Drums', 'Keys 2', 'Texture', 'Counterline', 'Accent', 'Pulse', 'Pad', 'Arp', 'Low Layer', 'High Layer', 'Percussion 2', 'Support', 'FX'];
-
-function getScoreTracks(score) {
-  const tracks = Array.isArray(score?.tracks) ? score.tracks : [];
-  const isSlim = score?.version === '3.2-ultra-slim';
-  const slimNoteCounts = new Map();
-  if (isSlim && Array.isArray(score?.notes)) {
-    score.notes.forEach((entry) => {
-      const trackIdx = String(Array.isArray(entry) && entry.length >= 5 ? entry[4] ?? 0 : 0);
-      slimNoteCounts.set(trackIdx, (slimNoteCounts.get(trackIdx) ?? 0) + 1);
-    });
-  }
-
-  const entries = tracks.map((track, index) => {
-    if (Array.isArray(track)) {
-      const [name, channel, instrument, programNumber, instrumentFamily] = track;
-      const id = String(index);
-      const isPerc = Number(channel) === 9 || Number(channel) === 10 || instrumentFamily === 'drums';
-      const soundfont = soundfontNameFromMidiInstrument(instrument, programNumber);
-      return {
-        id,
-        name: name ?? `Track ${index + 1}`,
-        channel,
-        instrument: instrument ?? (isPerc ? 'Standard Drum Kit' : null),
-        programNumber,
-        instrumentFamily: instrumentFamily ?? (isPerc ? 'drums' : null),
-        midiSampleSet: isPerc ? 'pearl-acoustic-drums' : `gm:${soundfont}`,
-        noteCount: slimNoteCounts.get(id) ?? 0,
-      };
-    }
-
-    const id = String(isSlim ? index : (track?.id || `track-${index + 1}`));
-    const channel = track?.channel;
-    const isPerc = Number(channel) === 9 || Number(channel) === 10 || track?.instrumentFamily === 'drums';
-    const soundfont = soundfontNameFromMidiInstrument(track?.instrument, track?.programNumber);
-    const noteCount = Array.isArray(track?.events)
-      ? track.events.filter((e) => e?.type !== 'rest' && !e?.isRest).length
-      : (slimNoteCounts.get(id) ?? 0);
-
-    return {
-      id,
-      name: track?.name ?? track?.id ?? `Track ${index + 1}`,
-      channel,
-      instrument: track?.instrument ?? (isPerc ? 'Standard Drum Kit' : null),
-      programNumber: track?.programNumber,
-      instrumentFamily: track?.instrumentFamily ?? (isPerc ? 'drums' : null),
-      midiSampleSet: isPerc ? 'pearl-acoustic-drums' : `gm:${soundfont}`,
-      noteCount,
-    };
-  });
-
-  if (score?.version === '3.0' && Array.isArray(score.events)) {
-    score.events.forEach((event) => {
-      const id = String(event?.trackId ?? '0');
-      if (!entries.some((track) => track.id === id)) {
-        entries.push({
-          id,
-          name: `Track ${id}`,
-          channel: event?.channel,
-          instrument: event?.midiInstrument ?? null,
-          midiSampleSet: event?.midiSampleSet ?? 'gm:acoustic_grand_piano',
-          noteCount: 1,
-        });
-      }
-    });
-  }
-  return entries;
-}
 
 const InstrumentSelector = memo(({
   disabled = false,

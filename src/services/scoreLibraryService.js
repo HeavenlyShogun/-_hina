@@ -49,10 +49,10 @@ async function fetchJson(url, { timeoutMs = DEFAULT_FETCH_TIMEOUT_MS } = {}) {
     return await response.json();
   } catch (error) {
     if (error?.name === 'AbortError') {
-      throw new Error(`Request timed out after ${timeoutMs}ms: ${url}`);
+      throw new Error(`Request timed out after ${timeoutMs}ms: ${url}`, { cause: error });
     }
 
-    throw new Error(`Failed to fetch JSON from ${url}: ${error?.message ?? String(error)}`);
+    throw new Error(`Failed to fetch JSON from ${url}: ${error?.message ?? String(error)}`, { cause: error });
   } finally {
     timeout.clear();
   }
@@ -257,7 +257,7 @@ export async function loadLibraryManifest() {
     })
     .catch((error) => {
       manifestPromise = null;
-      throw new Error(`Unable to load score library manifest: ${error?.message ?? String(error)}`);
+      throw new Error(`Unable to load score library manifest: ${error?.message ?? String(error)}`, { cause: error });
     });
 
   return manifestPromise;
@@ -307,7 +307,7 @@ export async function fetchScoreBySlug(slug, manifestItem) {
     await writeCachedScore(normalizedSlug, manifestItem, score);
     return score;
   } catch (error) {
-    throw new Error(`Unable to load score "${normalizedSlug}": ${error?.message ?? String(error)}`);
+    throw new Error(`Unable to load score "${normalizedSlug}": ${error?.message ?? String(error)}`, { cause: error });
   }
 }
 
@@ -324,7 +324,7 @@ export async function clearScoreCache() {
   try {
     return await window.caches.delete(SCORE_CACHE_NAME);
   } catch (error) {
-    throw new Error(`Unable to clear score cache: ${error?.message ?? String(error)}`);
+    throw new Error(`Unable to clear score cache: ${error?.message ?? String(error)}`, { cause: error });
   }
 }
 

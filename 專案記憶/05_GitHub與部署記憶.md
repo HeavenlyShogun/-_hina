@@ -1,6 +1,6 @@
 # GitHub 與部署記憶
 
-最後更新：2026-10-14
+最後更新：2026-12-05
 
 本檔記錄 Git remote、GitHub Pages、Firebase Hosting 與常用部署指令。
 
@@ -116,3 +116,8 @@ npm.cmd run preview:pages
 - `npm.cmd run build:vite` 已通過，Vite 仍提示主 chunk 超過 500 kB；這是效能警告，不是建置失敗。
 - `npm.cmd run test:e2e -- --list` 成功列出 5 個測試，涵蓋音訊播放、演奏模式、曲庫自動前進、節奏控制與工作區導覽；本次未執行完整瀏覽器測試。
 - Firebase Storage 曲庫分流已接入 build/config，但正式 Storage 上傳與雙平台完整 build/deploy 尚待憑證和部署環境驗證。
+## 2026-12-05 最新部署與 CI 狀態
+- **`firebase.json` Windows Node 22 相容性已修復**：`hosting.predeploy` 已改為 `"node scripts/build-firebase-hosting.mjs"`，解決 Windows 下 `cross-spawn` 找不到 `npm`（`ENOENT`）之問題。
+- **建置後自動資產處理**：`build:firebase` 與 `build:pages` 皆已串接 `scripts/postbuild-assets.mjs`，自動壓印 `sw.js` 版本雜湊與對應站點 OG 網址。
+- **CI 品質閘門升級**：`npm run lint` 現包含 `eslint src && npm run test:unit`（97 項單元測試），搭配 GitHub Actions Java 21 Firestore/Storage Emulator 規則測試與 7 項 Playwright E2E。
+- **本機正式部署指令**：`npx firebase deploy --only firestore:rules,firestore:indexes,hosting --project guilty-corn`（若已啟用 Storage 則一併加上 `,storage`）。

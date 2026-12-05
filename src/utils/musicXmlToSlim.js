@@ -6,7 +6,7 @@ const DEFAULT_VELOCITY = 0.7087;
 function slugifyFilename(value) {
   return String(value || 'score')
     .trim()
-    .replace(/[^\w\-]+/g, '-')
+    .replace(/[^\w-]+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '')
     .toLowerCase() || 'score';

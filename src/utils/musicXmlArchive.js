@@ -255,7 +255,7 @@ export async function inflateRaw(bytes, options = {}) {
 
   const maxBytes = options.maxBytes ?? MAX_MXL_UNCOMPRESSED_BYTES;
   const maxRatio = options.maxRatio ?? MAX_MXL_COMPRESSION_RATIO;
-  let decompressor = null;
+  let decompressor;
 
   try {
     decompressor = new DecompressionStream('deflate-raw');
@@ -263,7 +263,7 @@ export async function inflateRaw(bytes, options = {}) {
     try {
       decompressor = new DecompressionStream('deflate');
     } catch (fallbackError) {
-      throw new Error(`MXL 解壓縮失敗：${fallbackError?.message || '此執行環境不支援 deflate-raw 解壓縮'}`);
+      throw new Error(`MXL 解壓縮失敗：${fallbackError?.message || '此執行環境不支援 deflate-raw 解壓縮'}`, { cause: fallbackError });
     }
   }
 
@@ -274,7 +274,7 @@ export async function inflateRaw(bytes, options = {}) {
     if (String(error?.message || '').includes('安全上限') || String(error?.message || '').includes('壓縮炸彈')) {
       throw error;
     }
-    throw new Error(`MXL 解壓縮失敗：${error?.message || '不支援此壓縮資料'}`);
+    throw new Error(`MXL 解壓縮失敗：${error?.message || '不支援此壓縮資料'}`, { cause: error });
   }
 }
 

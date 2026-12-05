@@ -2,6 +2,7 @@ import React, { memo, useState } from 'react';
 import {
   Copy,
   DatabaseZap,
+  EyeOff,
   FolderOpen,
   Link2,
   ListX,
@@ -76,6 +77,7 @@ const ScoreLibrary = memo(({
   onLoadPublicScore,
   onCopyPublicScore,
   onShareScore,
+  onUnpublishScore,
   onClearAll,
   onDeleteScore,
   onConnectCloud,
@@ -85,12 +87,13 @@ const ScoreLibrary = memo(({
   cloudError,
 }) => {
   const [activeTab, setActiveTab] = useState('mine');
+  const [confirmingClearAll, setConfirmingClearAll] = useState(false);
   const visibleScores = activeTab === 'public' ? publicScores : savedScores;
   const isAnonymousUser = Boolean(user?.isAnonymous);
   const handleTabKeyDown = (event) => {
     const tabs = ['mine', 'public'];
     const currentIndex = tabs.indexOf(activeTab);
-    let nextIndex = currentIndex;
+    let nextIndex;
 
     if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
     else if (event.key === 'ArrowLeft') nextIndex = (currentIndex + tabs.length - 1) % tabs.length;
@@ -153,14 +156,44 @@ const ScoreLibrary = memo(({
         </div>
         <button
           type="button"
-          onClick={onClearAll}
-          disabled={activeTab === 'public'}
+          onClick={() => setConfirmingClearAll(true)}
+          disabled={activeTab === 'public' || savedScores.length === 0}
           className="rounded-2xl border border-rose-400/20 bg-rose-500/10 p-2 text-rose-200/70 transition-colors hover:bg-rose-500/20 hover:text-rose-100 disabled:cursor-not-allowed disabled:opacity-30"
           title="清空雲端曲庫"
+          aria-label="清空雲端曲庫"
         >
           <ListX size={15} />
         </button>
       </div>
+
+      {confirmingClearAll ? (
+        <div
+          role="alertdialog"
+          aria-label="確認清空雲端曲庫"
+          className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-400/30 bg-rose-950/50 px-3.5 py-2.5 text-xs text-rose-100"
+        >
+          <span>確定要刪除所有雲端譜面嗎？此操作無法復原。</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmingClearAll(false)}
+              className="rounded-xl border border-white/15 bg-white/5 px-3 py-1 text-[11px] font-bold text-white/80 transition hover:bg-white/15"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                setConfirmingClearAll(false);
+                await onClearAll?.();
+              }}
+              className="rounded-xl border border-rose-300/40 bg-rose-500/30 px-3 py-1 text-[11px] font-bold text-rose-50 transition hover:bg-rose-500/45"
+            >
+              確認清空
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {cloudStatus === 'ready' && user ? (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-xs">
@@ -293,6 +326,17 @@ const ScoreLibrary = memo(({
                   >
                     <Share2 size={16} />
                   </button>
+                  {saved.isPublic && onUnpublishScore ? (
+                    <button
+                      type="button"
+                      onClick={() => onUnpublishScore(saved)}
+                      aria-label={`取消公開 ${saved.title}`}
+                      className="rounded-lg p-2 text-sky-300/65 transition-all hover:bg-sky-500/20 hover:text-sky-100"
+                      title="取消公開並移除共享檔"
+                    >
+                      <EyeOff size={16} />
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => onDeleteScore(saved.id)}
@@ -307,6 +351,10 @@ const ScoreLibrary = memo(({
             </div>
           </div>
         ))}
+      </div>
+
+      <div className="mt-4 border-t border-white/8 pt-3 text-[11px] leading-relaxed text-white/40">
+        雲端譜面由 Firebase 與 App Check（reCAPTCHA v3）保護；公開譜面僅限擁有合法授權之內容，可隨時點擊「取消公開」下架並移除公開檔。
       </div>
     </div>
   );

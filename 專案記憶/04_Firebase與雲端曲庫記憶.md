@@ -1,6 +1,6 @@
 # Firebase 與雲端曲庫記憶
 
-最後更新：2026-10-14
+最後更新：2026-12-05
 
 本檔記錄 Firebase 設定、Auth、Firestore 曲庫、分享連結、離線快取、自動同步與上傳限制。
 
@@ -119,3 +119,20 @@
 - 公共譜庫空白：檢查 `subscribeToPublicScores()`、`sharedAt` orderBy 與 rules 的公開讀取條件。
 - 上傳失敗：檢查文件大小、`createScoreDocumentData()`、`assertCloudScoreSize()`。
 - 部署後 Firebase 初始化失敗：檢查建置目標是否混用 Pages/Firebase base path，以及環境變數是否進入該 build。
+## 2026-11-19 ～ 2026-12-05 後端資料庫進度與調整紀錄
+
+### 1. 安全規則與 Storage 隔離（已實作並通過靜態與可靠性測試）
+- **App ID 鎖定**：`firestore.rules` 與 `storage.rules` 皆新增 `allowedAppId(appId)`，僅放行 `['universe-rhythm-recorder', 'hina-test']`。
+- **儲存型 XSS 防護**：`firestore.rules` 新增 `validReferenceItem()` 與 `validReferences()`（0～7 索引展開，符合 CEL 規範），於資料庫寫入層攔截 `javascript:`、`data:`、`vbscript:` 等不安全連結協定；前端 `src/utils/scoreDocument.js` 同步以 `sanitizeReferenceUrl()` 強制白名單 `http:`/`https:`。
+- **大型公開譜面 Storage 隔離**：`storage.rules` 與 `src/services/firebase.js` 新增獨立公開路徑 `artifacts/{appId}/publicScores/{publicScoreId}/{fileName}`（公開唯讀、僅擁有者 UID 前綴可寫入／刪除），超過 500 KB 之譜面公開時另存獨立公開複本，杜絕私人 Storage Token 外洩。
+- **取消公開與批次刪除優化**：補齊 `unpublishScore()`（前端 UI 見 `ScoreLibrary.jsx`）、消除 `deleteScoresInBatches()` N+1 查詢、帳號刪除時同步清理 `users/{uid}/migrations/*`，並移除舊測試白名單 `storage.example`。
+
+### 2. 索引、Hosting 與 Spark 免費方案策略
+- **Firestore 複合索引**（`firestore.indexes.json`）：已定義 `publicScoreSummaries`（`isPublic ASC` + `sharedAt DESC`）。
+- **Windows Node 22 部署修復**（`firebase.json`）：2026-12-05 已將 `hosting.predeploy` 由 `"npm run build:firebase"` 改為 `"node scripts/build-firebase-hosting.mjs"`，同時完整保留 P1 安全標頭（含 `gstatic.com` 的 CSP、COOP、Permissions-Policy 與分層 `Cache-Control`）。
+- **47 首內建曲庫保底**：Spark 免費方案下無須開啟付費 Storage 即可運作，`dist-fb` 預設保留 47 首 Slim JSON 靜態檔，雲端讀取失敗時由 `scoreLibraryService.js` 自動回退至 `localPath`。
+
+### 3. 待本機／控制台完成之最後上線動作
+1. 執行 `npx firebase deploy --only firestore:rules,firestore:indexes,storage,hosting --project guilty-corn` 同步最新版規則、索引與 Hosting（若 Spark 方案未開通 Storage，可改跑 `--only firestore:rules,firestore:indexes,hosting`）。
+2. 於 Google Cloud Console 為 Web API Key 設定 HTTP 參照網址白名單（`https://guilty-corn.web.app/*`、`https://heavenlyshogun.github.io/*`）。
+3. 於 Firebase Console 確認 Authentication 授權網域與 App Check（reCAPTCHA v3）狀態。

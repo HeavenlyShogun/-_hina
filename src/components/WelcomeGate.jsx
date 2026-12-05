@@ -45,7 +45,7 @@ export default function WelcomeGate({ onEnter, isLoading }) {
           <div className="welcome-eyebrow"><Sparkles size={13} /> A SPACE FOR EVERY NOTE</div>
           <h1>讓每一段旋律<br /><em>都找到自己的軌道</em></h1>
           <p>把樂譜化成聽得見、看得見，也能親自演奏的音樂體驗。<br />從匯入曲目、調整編制到日常練習，打造你的專屬音樂空間。</p>
-          <button className="welcome-cta" onClick={onEnter} disabled={isLoading}>
+          <button type="button" className="welcome-cta" onClick={onEnter} disabled={isLoading}>
             {isLoading ? '正在準備你的音樂空間…' : '進入音樂宇宙'}
             {!isLoading && <ArrowRight size={17} />}
           </button>
@@ -70,7 +70,7 @@ export default function WelcomeGate({ onEnter, isLoading }) {
             const isOpen = openGuide === index;
             return (
               <article className={`welcome-guide-item${isOpen ? ' is-open' : ''}`} key={step}>
-                <button className="welcome-guide-trigger" aria-expanded={isOpen} onClick={() => setOpenGuide(isOpen ? null : index)}>
+                <button type="button" className="welcome-guide-trigger" aria-expanded={isOpen} onClick={() => setOpenGuide(isOpen ? null : index)}>
                   <span className="welcome-step-icon"><Icon size={18} /></span>
                   <span className="welcome-step-number">{step}</span>
                   <span className="welcome-step-copy"><b>{title}</b><small>{summary}</small></span>

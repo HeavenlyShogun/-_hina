@@ -13,6 +13,7 @@ import {
   normalizeScoreSource,
   PPQ,
 } from '../utils/score';
+import { sanitizeReferenceUrl } from '../utils/scoreDocument';
 
 const LARGE_JSON_EVENT_LIMIT = 500;
 const MUSICXML_HELP_URL = 'https://acestudio.ai/pdf-to-musicxml?step=1';
@@ -550,11 +551,11 @@ const SheetDisplay = memo(({
           </div>
           <div className="flex w-full flex-wrap gap-2 sm:w-auto">
             <input type="file" accept=".txt,.json,.musicxml,.xml,.mid,.midi" multiple className="hidden" ref={fileInputRef} onChange={onImport} />
-            <button onClick={() => fileInputRef.current?.click()} className="flex items-center justify-center rounded-2xl border border-white/5 bg-white/5 p-3 text-emerald-400 transition-all hover:bg-white/10" title="匯入譜面">
+            <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center justify-center rounded-2xl border border-white/5 bg-white/5 p-3 text-emerald-400 transition-all hover:bg-white/10" title="匯入譜面">
               <FolderOpen size={18} />
             </button>
             {onLoadJsonDemo ? (
-              <button onClick={onLoadJsonDemo} className="flex items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 px-4 py-3 text-[11px] font-black tracking-widest text-sky-300 transition-all hover:bg-sky-500/20" title="載入 JSON demo">
+              <button type="button" onClick={onLoadJsonDemo} className="flex items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 px-4 py-3 text-[11px] font-black tracking-widest text-sky-300 transition-all hover:bg-sky-500/20" title="載入 JSON demo">
                 JSON 範例
               </button>
             ) : null}
@@ -569,20 +570,20 @@ const SheetDisplay = memo(({
                 <option value="midi">MIDI</option>
                 <option value="source">Source</option>
               </select>
-              <button onClick={() => onExport?.(exportFormat)} className="flex items-center justify-center border-l border-white/10 px-3 py-3 text-emerald-400 transition-all hover:bg-white/10" title="Export score">
+              <button type="button" onClick={() => onExport?.(exportFormat)} className="flex items-center justify-center border-l border-white/10 px-3 py-3 text-emerald-400 transition-all hover:bg-white/10" title="Export score">
                 {exportFormat === 'midi' ? <Music2 size={18} /> : exportFormat === 'json' ? <FileJson size={18} /> : <Download size={18} />}
               </button>
             </div>
-            <button onClick={() => onExport?.('json')} className="hidden" title="下載 JSON">
+            <button type="button" onClick={() => onExport?.('json')} className="hidden" title="下載 JSON">
               <FileJson size={18} />
             </button>
-            <button onClick={() => onExport?.('midi')} className="hidden" title="下載 MIDI">
+            <button type="button" onClick={() => onExport?.('midi')} className="hidden" title="下載 MIDI">
               <Music2 size={18} />
             </button>
-            <button onClick={() => onExport?.('source')} className="hidden" title="下載原始譜面">
+            <button type="button" onClick={() => onExport?.('source')} className="hidden" title="下載原始譜面">
               <Download size={18} />
             </button>
-            <button onClick={cloudStatus === 'ready' ? onSave : onConnectCloud} disabled={isSaving || cloudStatus === 'loading'} className="ml-1 flex flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600/80 px-6 py-3 text-xs font-black text-white shadow-lg transition-all hover:bg-emerald-600 disabled:opacity-60 sm:ml-2 sm:flex-none">
+            <button type="button" onClick={cloudStatus === 'ready' ? onSave : onConnectCloud} disabled={isSaving || cloudStatus === 'loading'} className="ml-1 flex flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600/80 px-6 py-3 text-xs font-black text-white shadow-lg transition-all hover:bg-emerald-600 disabled:opacity-60 sm:ml-2 sm:flex-none">
               <UploadCloud size={16} />
               {cloudStatus === 'ready' ? (isSaving ? '儲存中' : '存入雲端') : (cloudStatus === 'loading' ? '連線中' : '連線雲端')}
             </button>
@@ -596,7 +597,7 @@ const SheetDisplay = memo(({
               <Share2 size={16} />
               {cloudStatus === 'ready' ? (isSharing ? '生成中' : '分享') : '連線'}
             </button>
-            <button onClick={onReset} className="flex items-center justify-center rounded-2xl border border-rose-500/20 bg-rose-500/10 p-3 text-rose-400 transition-all hover:bg-rose-500/20" title="重設譜面">
+            <button type="button" onClick={onReset} className="flex items-center justify-center rounded-2xl border border-rose-500/20 bg-rose-500/10 p-3 text-rose-400 transition-all hover:bg-rose-500/20" title="重設譜面">
               <RotateCcw size={18} />
             </button>
           </div>
@@ -626,7 +627,7 @@ const SheetDisplay = memo(({
 
       {showGuidePanel ? (
         <div className="mb-6 overflow-hidden rounded-3xl border border-white/5 bg-black/30 transition-all">
-          <button onClick={() => setShowGuide((visible) => !visible)} className="flex w-full items-center justify-between px-5 py-4 text-emerald-400 outline-none transition-colors hover:bg-white/[0.02]">
+          <button type="button" onClick={() => setShowGuide((visible) => !visible)} className="flex w-full items-center justify-between px-5 py-4 text-emerald-400 outline-none transition-colors hover:bg-white/[0.02]">
             <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest">
               <BookOpen size={14} />
               譜面格式
@@ -767,19 +768,46 @@ const SheetDisplay = memo(({
             ))}
           </div>
 
-          {filteredReferences.length > 0 ? (
-            <div className="mt-4 rounded-[20px] border border-white/10 bg-black/20 p-3">
-              <div className="mb-2 text-[10px] font-black uppercase tracking-[0.22em] text-sky-200/50">快速連結</div>
-              <div className="flex flex-wrap gap-2">
-                {filteredReferences.filter((reference) => reference?.url).map((reference) => (
-                  <a key={`${reference.id}-link`} href={reference.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-full border border-sky-300/20 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-100 transition-colors hover:bg-sky-500/18">
-                    <Link2 size={13} />
-                    <span>{reference.label || reference.url}</span>
-                  </a>
-                ))}
+          {filteredReferences.length > 0 ? (() => {
+            const safeReferenceLinks = filteredReferences
+              .map((reference) => ({
+                ...reference,
+                safeUrl: sanitizeReferenceUrl(reference?.url),
+              }))
+              .filter((reference) => Boolean(reference.safeUrl));
+            const blockedCount = filteredReferences.filter(
+              (reference) => Boolean(String(reference?.url ?? '').trim()) && !sanitizeReferenceUrl(reference?.url),
+            ).length;
+
+            return (
+              <div className="mt-4 rounded-[20px] border border-white/10 bg-black/20 p-3">
+                <div className="mb-2 text-[10px] font-black uppercase tracking-[0.22em] text-sky-200/50">快速連結</div>
+                {safeReferenceLinks.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {safeReferenceLinks.map((reference) => (
+                      <a
+                        key={`${reference.id}-link`}
+                        href={reference.safeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 rounded-full border border-sky-300/20 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-100 transition-colors hover:bg-sky-500/18"
+                      >
+                        <Link2 size={13} />
+                        <span>{reference.label || reference.safeUrl}</span>
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-sky-100/45">尚未包含有效的 http:// 或 https:// 連結。</div>
+                )}
+                {blockedCount > 0 ? (
+                  <div role="status" className="mt-2 text-[11px] text-amber-200/80">
+                    已略過 {blockedCount} 筆非 http/https 協定連結（基於安全限制僅開放網頁連結）。
+                  </div>
+                ) : null}
               </div>
-            </div>
-          ) : null}
+            );
+          })() : null}
 
           <textarea value={referenceNotes} onChange={(event) => setReferenceNotes(event.target.value)} spellCheck={false} className="mt-4 min-h-[110px] w-full rounded-[22px] border border-white/10 bg-black/30 p-4 text-xs leading-relaxed text-sky-50/80 outline-none focus:border-sky-300/35" placeholder="可記錄 BPM、調性、來源版本、MusicXML 轉換注意事項或手動修正備註。" />
 

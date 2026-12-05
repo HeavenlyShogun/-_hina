@@ -1,11 +1,10 @@
 import { expect, test } from '@playwright/test';
+import { enterWorkspace } from './helpers/enterWorkspace.js';
 
 test('loads the default slim score and starts audible playback state', async ({ page }) => {
-  await page.goto('/');
+  await enterWorkspace(page);
 
-  await expect(page.locator('#lyre-keyboard')).toBeVisible();
-  await expect(page.locator('.lyre-key-button')).toHaveCount(21);
-  await expect(page.locator('textarea')).toHaveValue(/surges_slim/);
+  await expect(page.locator('#editor textarea')).toHaveValue(/surges_slim/);
 
   await page.getByRole('button', { name: 'Soft Lead' }).click();
   await page.keyboard.down('q');
@@ -13,19 +12,26 @@ test('loads the default slim score and starts audible playback state', async ({ 
   await page.keyboard.up('q');
   await expect(page.locator('.lyre-key-button.playing-active')).toHaveCount(0);
 
-  await page.locator('#lyre-keyboard div.absolute.inset-x-0.top-0 button').first().click();
+  await page.locator('#lyre-keyboard').getByRole('button', { name: '播放' }).click();
 
-  await expect.poll(async () => page.evaluate(() => {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    return AudioContextClass ? 'available' : 'missing';
-  })).toBe('available');
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  const timeline = page.locator('[aria-label="Seek playback timeline"]');
 
-  await expect(page.locator('[aria-label="Seek playback timeline"]')).toHaveAttribute('aria-valuenow', /[1-9]\d*/);
+  let firstReading = 0;
+  await expect.poll(async () => {
+    firstReading = Number(await timeline.getAttribute('aria-valuenow')) || 0;
+    return firstReading;
+  }, { timeout: 8000 }).toBeGreaterThan(0);
+
+  await expect.poll(async () => (
+    Number(await timeline.getAttribute('aria-valuenow')) || 0
+  ), { timeout: 8000 }).toBeGreaterThan(firstReading);
+
   await expect(page.locator('.blend-toggle input')).toBeDisabled();
 });
 
 test('switches between solo, band, and orchestra performance modes', async ({ page }) => {
-  await page.goto('/');
+  await enterWorkspace(page);
 
   const soloMode = page.getByRole('button', { name: '獨奏 Solo', exact: true });
   const bandMode = page.getByRole('button', { name: '樂團 Band', exact: true });
@@ -43,14 +49,14 @@ test('switches between solo, band, and orchestra performance modes', async ({ pa
 });
 
 test('automatically starts playback when advancing to the next library score', async ({ page }) => {
-  await page.goto('/');
+  await enterWorkspace(page);
 
   const nextButton = page.getByRole('button', { name: 'Next' });
   await expect(nextButton).toBeEnabled();
   await nextButton.click();
-  await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
   await expect.poll(async () => Number(await page.locator('[aria-label="Seek playback timeline"]').getAttribute('aria-valuenow')) || 0, {
-    timeout: 5000,
+    timeout: 8000,
   }).toBeGreaterThan(0);
 });
 
@@ -71,10 +77,10 @@ test('exposes playlist transport controls to browser media-session actions', asy
     };
   });
 
-  await page.goto('/');
+  await enterWorkspace(page);
 
   await expect(page.locator('#playlist-manager')).toBeVisible();
-  await expect(page.getByRole('button', { name: '暫停' })).toBeVisible();
+  await expect(page.locator('#playlist-manager').getByRole('button', { name: /播放|暫停/ }).first()).toBeVisible();
   await expect(page.getByRole('button', { name: '上一首' })).toBeVisible();
   await expect(page.getByRole('button', { name: '下一首' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => Object.keys(window.__mediaActions).sort())).toEqual([

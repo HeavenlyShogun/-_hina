@@ -222,3 +222,83 @@ test('first-time publish of an earlier private score succeeds when public docs u
   await assertSucceeds(publishBatch.commit());
 });
 
+test('accountDeletions and migrations ledgers are owner-scoped and reject invalid states or cross-user access', async () => {
+  const ownerDb = env.authenticatedContext('owner').firestore();
+  const attackerDb = env.authenticatedContext('attacker').firestore();
+
+  const deletionRef = doc(ownerDb, 'artifacts/hina-test/users/owner/accountDeletions/current');
+  await assertSucceeds(setDoc(deletionRef, {
+    uid: 'owner',
+    state: 'storage_cleanup_pending',
+    pendingStoragePaths: ['artifacts/hina-test/users/owner/scores/s1/score-v1.json'],
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(setDoc(deletionRef, {
+    uid: 'owner',
+    state: 'arbitrary_invalid_state',
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(getDoc(doc(attackerDb, 'artifacts/hina-test/users/owner/accountDeletions/current')));
+  await assertSucceeds(deleteDoc(deletionRef));
+
+  const migrationRef = doc(ownerDb, 'artifacts/hina-test/users/owner/migrations/anon_a_to_owner');
+  await assertSucceeds(setDoc(migrationRef, {
+    targetUid: 'owner',
+    status: 'in_progress',
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(getDoc(doc(attackerDb, 'artifacts/hina-test/users/owner/migrations/anon_a_to_owner')));
+});
+
+test('Firestore rules reject disallowed appIds and non-http(s) reference URLs', async () => {
+  const ownerDb = env.authenticatedContext('owner').firestore();
+
+  await assertFails(setDoc(doc(ownerDb, 'artifacts/untrusted-app/users/owner/scores/s1'), {
+    title: 'Bad AppId',
+    content: '{}',
+    ownerUid: 'owner',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    isPublic: false,
+  }));
+
+  await assertFails(setDoc(doc(ownerDb, scorePath('owner', 'xss-ref')), {
+    title: 'XSS Ref',
+    content: '{}',
+    ownerUid: 'owner',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    isPublic: false,
+    references: [{ label: 'Bad', url: 'javascript:alert(1)' }],
+  }));
+
+  await assertSucceeds(setDoc(doc(ownerDb, scorePath('owner', 'safe-ref')), {
+    title: 'Safe Ref',
+    content: '{}',
+    ownerUid: 'owner',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    isPublic: false,
+    references: [{ label: 'YouTube', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }],
+  }));
+});
+
+test('publicScores Storage path allows public read and owner-prefixed writes only', async () => {
+  const publicPath = 'artifacts/hina-test/publicScores/owner_pub-1/score-1763120000-a1b2c3d4.json';
+  const bucketUrl = `gs://${projectId}.appspot.com`;
+  const ownerStorage = env.authenticatedContext('owner').storage(bucketUrl);
+  const visitorStorage = env.authenticatedContext('visitor').storage(bucketUrl);
+  const anonStorage = env.unauthenticatedContext().storage(bucketUrl);
+
+  await assertSucceeds(uploadString(ref(ownerStorage, publicPath), '{"version":"2.0"}', 'raw', {
+    contentType: 'application/json; charset=utf-8',
+  }));
+  await assertSucceeds(getBytes(ref(visitorStorage, publicPath)));
+  await assertSucceeds(getBytes(ref(anonStorage, publicPath)));
+  await assertFails(uploadString(ref(visitorStorage, publicPath), '{"tampered":true}', 'raw', {
+    contentType: 'application/json; charset=utf-8',
+  }));
+});
+
+
+

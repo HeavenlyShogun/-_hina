@@ -15,14 +15,34 @@ service firebase.storage {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    match /artifacts/{appId}/users/{userId}/scores/{scoreId}/{fileName} {
-      allow read: if isOwner(userId);
-      allow delete: if isOwner(userId);
-      allow create, update: if isOwner(userId)
-        && (fileName == 'score.json' || fileName.matches('^score-[A-Za-z0-9._-]+\\.json$'))
+    function allowedAppId(appId) {
+      return appId in ['universe-rhythm-recorder', 'hina-test'];
+    }
+
+    function isValidScoreJsonUpload(fileName) {
+      return (fileName == 'score.json' || fileName.matches('^score-[A-Za-z0-9._-]+\\.json$'))
         && request.resource.contentType.matches('application/json(; charset=utf-8)?')
         && request.resource.size > 0
         && request.resource.size <= 20 * 1024 * 1024;
+    }
+
+    match /artifacts/{appId}/users/{userId}/scores/{scoreId}/{fileName} {
+      allow read: if allowedAppId(appId) && isOwner(userId);
+      allow delete: if allowedAppId(appId) && isOwner(userId);
+      allow create, update: if allowedAppId(appId)
+        && isOwner(userId)
+        && isValidScoreJsonUpload(fileName);
+    }
+
+    match /artifacts/{appId}/publicScores/{publicScoreId}/{fileName} {
+      allow read: if allowedAppId(appId);
+      allow delete: if allowedAppId(appId)
+        && isSignedIn()
+        && publicScoreId.matches('^' + request.auth.uid + '_.*');
+      allow create, update: if allowedAppId(appId)
+        && isSignedIn()
+        && publicScoreId.matches('^' + request.auth.uid + '_.*')
+        && isValidScoreJsonUpload(fileName);
     }
 
     match /{allPaths=**} {

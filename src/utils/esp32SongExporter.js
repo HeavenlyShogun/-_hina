@@ -1,4 +1,5 @@
 import { DEFAULT_SCORE_PARAMS, KEY_INFO_MAP } from '../constants/music.js';
+import { isPercussionEvent } from './midiChannel.js';
 import { KEY_TO_MIDI_NOTE_MAP, LYRE_21_MIDI_NOTE_MAP } from './midiInputHandler.js';
 import { normalizeScoreSource } from './score.js';
 import { applyPlaybackMode } from './scoreModeFilter.js';
@@ -123,7 +124,7 @@ export function exportScoreToEsp32SongTxt(score, options = {}) {
       !event?.isRest
       && (
         options.includePercussion === true
-        || (!event?.isPercussion && Number(event?.channel) !== 9 && Number(event?.channel) !== 10)
+        || !isPercussionEvent(event)
       )
       && (event?.channelGain === undefined || Number(event.channelGain) > 0)
     ))

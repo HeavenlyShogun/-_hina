@@ -1,5 +1,10 @@
 
 import { ALL_KEYS_FLAT, DEFAULT_SCORE_PARAMS, mapKey } from '../constants/music.js';
+import {
+  isPercussionMetadata,
+  isPercussionTrack,
+  normalizeMidiChannel,
+} from './midiChannel.js';
 
 const OCTAVE_PREFIXES = new Set(['+', '-', '??', '??']);
 const DEFAULT_TRACK_ID = 'main';
@@ -147,7 +152,7 @@ function midiToFrequency(midi) {
   return 440 * 2 ** ((midi - 69) / 12);
 }
 
-function soundfontNameFromMidiInstrument(instrumentName, programNumber) {
+export function soundfontNameFromMidiInstrument(instrumentName, programNumber) {
   const programIndex = Number(programNumber);
   if (Number.isInteger(programIndex) && programIndex >= 0 && programIndex < GM_PROGRAM_SOUNDFONTS.length) {
     return GM_PROGRAM_SOUNDFONTS[programIndex];
@@ -163,24 +168,17 @@ function soundfontNameFromMidiInstrument(instrumentName, programNumber) {
   return normalized || 'acoustic_grand_piano';
 }
 
-function isPercussionTrack(channel, instrument, instrumentFamily) {
-  const numericChannel = Number(channel);
-  if (numericChannel === 9 || numericChannel === 10) return true;
-  if (String(instrumentFamily || '').toLowerCase() === 'drums') return true;
-  if (/drum|percussion|standard kit/iu.test(String(instrument || ''))) return true;
-  return false;
-}
-
 function normalizeTrackMetadata(track, index = 0) {
   if (Array.isArray(track)) {
     const [name, channel, instrument, programNumber, instrumentFamily] = track;
-    const percussion = isPercussionTrack(channel, instrument, instrumentFamily);
+    const normalizedChannel = normalizeMidiChannel(channel);
+    const percussion = isPercussionTrack(track);
     const soundfont = soundfontNameFromMidiInstrument(instrument, programNumber);
 
     return {
       id: String(index),
       name: name ?? `Track ${index + 1}`,
-      channel: Number.isFinite(Number(channel)) ? Number(channel) : null,
+      channel: normalizedChannel,
       instrument: instrument ?? null,
       programNumber: Number.isInteger(Number(programNumber)) ? Number(programNumber) : null,
       instrumentFamily: instrumentFamily ?? (percussion ? 'drums' : null),
@@ -189,13 +187,14 @@ function normalizeTrackMetadata(track, index = 0) {
     };
   }
 
-  const percussion = isPercussionTrack(track?.channel, track?.instrument, track?.instrumentFamily);
+  const normalizedChannel = normalizeMidiChannel(track?.channel);
+  const percussion = isPercussionTrack(track);
   const soundfont = soundfontNameFromMidiInstrument(track?.instrument, track?.programNumber);
 
   return {
     id: String(track?.id ?? index),
     name: track?.name ?? track?.id ?? `Track ${index + 1}`,
-    channel: Number.isFinite(Number(track?.channel)) ? Number(track.channel) : null,
+    channel: normalizedChannel,
     instrument: track?.instrument ?? null,
     programNumber: Number.isInteger(Number(track?.programNumber)) ? Number(track.programNumber) : null,
     instrumentFamily: track?.instrumentFamily ?? (percussion ? 'drums' : null),
@@ -438,9 +437,18 @@ function createStructuredScoreCacheKey(input) {
       0,
     );
   const trackSignature = isSlimScore
-    ? `${input.tracks?.length ?? 0}:${input.notes.length}`
+    ? [
+      `${input.tracks?.length ?? 0}:${input.notes.length}`,
+      ...(Array.isArray(input.tracks)
+        ? input.tracks.map((track) => (Array.isArray(track)
+          ? `${track[0] ?? ''}:${track[1] ?? ''}:${track[2] ?? ''}:${track[3] ?? ''}:${track[4] ?? ''}`
+          : `${track?.id ?? ''}:${track?.channel ?? ''}:${track?.instrument ?? ''}:${track?.instrumentFamily ?? ''}:${track?.isPercussion ?? ''}`))
+        : []),
+      input.notes.length > 0 ? String(input.notes[0]) : '',
+      input.notes.length > 1 ? String(input.notes[input.notes.length - 1]) : '',
+    ].join('|')
     : input.tracks
-      .map((track) => `${track?.id ?? ''}:${Array.isArray(track?.events) ? track.events.length : 0}`)
+      .map((track) => `${track?.id ?? ''}:${track?.channel ?? ''}:${track?.instrument ?? ''}:${track?.instrumentFamily ?? ''}:${track?.isPercussion ?? ''}:${Array.isArray(track?.events) ? track.events.length : 0}`)
       .join('|');
   const meta = input.meta ?? {};
   const transport = input.transport ?? {};
@@ -636,7 +644,7 @@ function tokenizeStructuredTextLine(lineText) {
 
 function looksLikeJianpuText(text) {
   const source = stripScoreComments(String(text ?? ''));
-  const jianpuTokens = source.match(/(?:^|[\s|\[])[#bn]?[0-7]['',]*[-_.]*/gmu) ?? [];
+  const jianpuTokens = source.match(/(?:^|[\s|[])[#bn]?[0-7]['',]*[-_.]*/gmu) ?? [];
   const legacyTokens = source.match(/[qwertyuiasdfghjzxcvbnm]/gimu) ?? [];
 
   if (jianpuTokens.length === 0) {
@@ -1452,10 +1460,20 @@ function createNormalizedNoteEvent({
   midiInstrument = null,
   midiProgramNumber = null,
   midiSampleSet = null,
+  instrumentFamily = null,
   channel = null,
+  isPercussion = undefined,
 }) {
   const safeTick = Math.max(0, Math.round(Number(tick) || 0));
   const safeDurationTicks = Math.max(1, Math.round(Number(durationTicks) || 0));
+  const normalizedChannel = normalizeMidiChannel(channel);
+  const resolvedPercussion = isPercussionMetadata({
+    isPercussion,
+    channel: normalizedChannel,
+    midiInstrument,
+    instrumentFamily,
+    midiSampleSet,
+  });
 
   return {
     time: ticksToSeconds(safeTick, bpm, resolution),
@@ -1478,8 +1496,9 @@ function createNormalizedNoteEvent({
     midiInstrument: midiInstrument ?? null,
     midiProgramNumber: toFiniteOrNull(midiProgramNumber),
     midiSampleSet: midiSampleSet ?? null,
-    channel: toFiniteOrNull(channel),
-    isPercussion: Number(channel) === 9 || Number(channel) === 10,
+    instrumentFamily: instrumentFamily ?? (resolvedPercussion ? 'drums' : null),
+    channel: normalizedChannel,
+    isPercussion: resolvedPercussion,
   };
 }
 
@@ -1980,7 +1999,9 @@ function normalizeJsonEvent(event, context) {
     midiInstrument: event?.midiInstrument ?? context.midiInstrument ?? null,
     midiProgramNumber: event?.midiProgramNumber ?? context.midiProgramNumber ?? null,
     midiSampleSet: event?.midiSampleSet ?? context.midiSampleSet ?? null,
+    instrumentFamily: event?.instrumentFamily ?? context.instrumentFamily ?? null,
     channel: event?.channel ?? context.channel ?? null,
+    isPercussion: typeof event?.isPercussion === 'boolean' ? event.isPercussion : context.isPercussion,
   })];
 }
 
@@ -2052,7 +2073,9 @@ export function parseScoreJson(scoreJson, config = {}) {
           midiInstrument: trackMeta?.instrument,
           midiProgramNumber: trackMeta?.programNumber,
           midiSampleSet: trackMeta?.midiSampleSet,
+          instrumentFamily: trackMeta?.instrumentFamily,
           channel: trackMeta?.channel,
+          isPercussion: trackMeta?.isPercussion,
         })];
       })
       : [];
@@ -2106,6 +2129,11 @@ export function parseScoreJson(scoreJson, config = {}) {
               midi,
               pitchClass: noteName.replace(/-?\d+$/u, ''),
               octave: Math.floor(midi / 12) - 1,
+              channel: openNote.event.channel ?? null,
+              midiInstrument: openNote.event.midiInstrument ?? null,
+              midiSampleSet: openNote.event.midiSampleSet ?? null,
+              instrumentFamily: openNote.event.instrumentFamily ?? null,
+              isPercussion: openNote.event.isPercussion,
             }));
           }
           // Remove the note from openNotes once its duration is calculated.
@@ -2139,7 +2167,9 @@ export function parseScoreJson(scoreJson, config = {}) {
         midiInstrument: trackMeta?.instrument,
         midiProgramNumber: trackMeta?.programNumber,
         midiSampleSet: trackMeta?.midiSampleSet,
+        instrumentFamily: trackMeta?.instrumentFamily,
         channel: trackMeta?.channel,
+        isPercussion: trackMeta?.isPercussion,
       }));
     });
   });

@@ -1,8 +1,9 @@
-import { DEFAULT_SCORE_PARAMS, KEY_INFO_MAP } from '../constants/music';
-import { TONE_PRESETS } from '../constants/tonePresets';
-import { normalizeScoreSource } from '../utils/score';
-import { applyPlaybackMode } from '../utils/scoreModeFilter';
-import { downloadEsp32SongTxt, exportScoreToEsp32SongTxt } from '../utils/esp32SongExporter';
+import { DEFAULT_SCORE_PARAMS, KEY_INFO_MAP } from '../constants/music.js';
+import { TONE_PRESETS } from '../constants/tonePresets.js';
+import { isPercussionEvent } from '../utils/midiChannel.js';
+import { normalizeScoreSource } from '../utils/score.js';
+import { applyPlaybackMode } from '../utils/scoreModeFilter.js';
+import { downloadEsp32SongTxt, exportScoreToEsp32SongTxt } from '../utils/esp32SongExporter.js';
 
 const TAIL_SECONDS = 1.6;
 const MIN_DURATION_SECONDS = 0.08;
@@ -91,7 +92,8 @@ function scheduleSynthesizedNote(context, destination, event, options) {
   const rawDuration = Math.max(Number(event.playDurationSec ?? event.durationSec) || 0, MIN_DURATION_SECONDS);
   const attack = Math.max(0.002, Number(preset?.atk) || 0.008);
   const decay = Math.max(0.04, Number(preset?.dec) || 0.24);
-  const sustain = Math.max(0.001, Math.min(1, Number(preset?.sus) ?? 0.55));
+  const sustainValue = Number.isFinite(Number(preset?.sus)) ? Number(preset.sus) : 0.55;
+  const sustain = Math.max(0.001, Math.min(1, sustainValue));
   const release = Math.max(0.06, Math.min(1.2, Number(preset?.release) || 0.24));
   const peakScale = Math.max(0.15, Math.min(1, Number(preset?.pk) || 0.72));
   const layerGain = Math.max(0.15, Math.min(1, Number(preset?.layerGain) || 0.85));
@@ -188,6 +190,14 @@ function audioBufferToWav(buffer) {
   return new Blob([output], { type: 'audio/wav' });
 }
 
+export function filterRenderableWavEvents(events = [], { includePercussion = false } = {}) {
+  return (Array.isArray(events) ? events : []).filter((event) => (
+    !event?.isRest
+    && (includePercussion === true || !isPercussionEvent(event))
+    && (event?.channelGain === undefined || Number(event.channelGain) > 0)
+  ));
+}
+
 /** Render the supplied score with browser-native synthesis and return a WAV Blob. */
 export async function renderScoreToWav(score, options = {}) {
   if (typeof window === 'undefined') throw new Error('WAV rendering is only available in a browser.');
@@ -207,14 +217,9 @@ export async function renderScoreToWav(score, options = {}) {
     )
     : baseNormalized;
   const tempo = createTempoMap(normalized.playback);
-  const events = normalized.events.filter((event) => (
-    !event?.isRest
-    && (
-      options.includePercussion === true
-      || (!event?.isPercussion && Number(event?.channel) !== 9 && Number(event?.channel) !== 10)
-    )
-    && (event?.channelGain === undefined || Number(event.channelGain) > 0)
-  ));
+  const events = filterRenderableWavEvents(normalized.events, {
+    includePercussion: options.includePercussion === true,
+  });
   if (!events.length) throw new Error('The current score has no playable notes.');
   const endTime = events.reduce((end, event) => {
     const start = ticksToSeconds(event.startTick ?? event.tick, tempo);

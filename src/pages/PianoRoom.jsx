@@ -23,6 +23,7 @@ const PianoRoom = memo(({
   onKeyDeactivate,
   onToggleSharp,
   progressBarRef,
+  scoreKey,
   scoreTitle,
   score,
   bpm = 90,
@@ -84,6 +85,7 @@ const PianoRoom = memo(({
     />
     <div id="rhythm-controls" className="relative z-20 mt-4 flex w-full max-w-6xl scroll-mt-6 flex-col gap-4 px-3 sm:mt-5 sm:px-4">
       <PracticeHud
+        scoreKey={scoreKey}
         scoreTitle={scoreTitle}
         practiceStats={practiceStats}
         lastJudgement={lastJudgement}

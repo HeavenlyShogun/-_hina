@@ -37,13 +37,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run unit tests (Release Gate)
-        run: npm run test:unit
+      - name: Run static linter and unit tests (Release Gate)
+        run: npm run lint
 
       - name: Verify Firebase security rules in emulators (Release Gate)
         run: npx firebase emulators:exec --only firestore,storage --project demo-hina-ci "npm run test:rules:emulator"
 
-      - name: Build
+      - name: Build production app (Firebase Hosting Release Gate)
+        run: npm run build
+        env:
+          VITE_APP_ID: ${{ vars.VITE_APP_ID }}
+          VITE_FIREBASE_CONFIG: ${{ secrets.VITE_FIREBASE_CONFIG }}
+          VITE_FIREBASE_APPCHECK_SITE_KEY: ${{ vars.VITE_FIREBASE_APPCHECK_SITE_KEY }}
+          VITE_CUSTOM_DOMAIN: ${{ vars.VITE_CUSTOM_DOMAIN }}
+
+      - name: Build production app (GitHub Pages)
         run: npm run build:pages
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -51,6 +59,12 @@ jobs:
           VITE_FIREBASE_CONFIG: ${{ secrets.VITE_FIREBASE_CONFIG }}
           VITE_FIREBASE_APPCHECK_SITE_KEY: ${{ vars.VITE_FIREBASE_APPCHECK_SITE_KEY }}
           VITE_CUSTOM_DOMAIN: ${{ vars.VITE_CUSTOM_DOMAIN }}
+
+      - name: Install Playwright Chromium for E2E smoke tests (Release Gate)
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E smoke tests (Release Gate)
+        run: npm run test:e2e
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

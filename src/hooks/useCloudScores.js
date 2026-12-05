@@ -14,6 +14,7 @@ import {
   saveScore,
   subscribeToPublicScores,
   subscribeToScores,
+  unpublishScore,
   uploadScores,
 } from '../services/firebase';
 
@@ -227,6 +228,25 @@ export function useCloudScores() {
     }
   }, [getConnectedUser]);
 
+  const unpublishCloudScore = useCallback(async (privateId) => {
+    const connection = await getConnectedUser();
+    if (!connection || !privateId) return false;
+
+    setIsSaving(true);
+    try {
+      const removed = await unpublishScore(connection.ctx, connection.uid, privateId);
+      scoreCacheRef.current.delete(privateId);
+      setCloudError('');
+      return removed;
+    } catch (error) {
+      reportCloudError(error);
+      setCloudError(error?.message || '取消公開譜面失敗');
+      return false;
+    } finally {
+      setIsSaving(false);
+    }
+  }, [getConnectedUser]);
+
   const loadSharedScore = useCallback(async (id) => {
     const ctx = await ensureCloudConnection();
     if (!ctx || !id) return null;
@@ -363,6 +383,7 @@ export function useCloudScores() {
     loadCloudScore,
     loadSharedScore,
     shareCloudScore,
+    unpublishCloudScore,
     copyPublicScore,
     linkGoogleAccount,
     deleteCloudAccount,

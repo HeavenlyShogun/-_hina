@@ -14,9 +14,13 @@ test('welcome page explains the workspace and entry opens the working app', asyn
   await expect(page.getByText('選擇演奏方式，調整音色')).toBeVisible();
   await expect(page.getByText('播放、練習並保存成果')).toBeVisible();
 
-  await page.getByRole('button', { name: '進入音樂宇宙' }).click();
-  await page.waitForTimeout(3000);
-  expect({ pageErrors, consoleErrors }).toEqual({ pageErrors: [], consoleErrors: [] });
+  const enterButton = page.getByRole('button', { name: '進入音樂宇宙' });
+  await expect(enterButton).toBeVisible();
+  await enterButton.click();
+
   await expect(page.locator('#lyre-keyboard')).toBeVisible();
-  expect(pageErrors).toEqual([]);
+  await expect(page.locator('.lyre-key-button')).toHaveCount(21);
+  await expect(page.locator('#rhythm-controls')).toBeVisible();
+  await expect(page.locator('#playlist-manager')).toBeVisible();
+  expect({ pageErrors, consoleErrors }).toEqual({ pageErrors: [], consoleErrors: [] });
 });
