@@ -1,130 +1,71 @@
-# Universe Rhythm Recorder (`_hina`)
+# 《Universe rhythm recorder》風物之詩琴演奏與譜面架構系統 (`_hina`)
 
-這是一個使用 React + Vite 打造的音樂與節奏樂譜播放系統。專案核心著重於將 MIDI、MusicXML 等樂譜轉換為統一的事件資料（Slim JSON），並交由播放控制器處理。系統同時支援 Firebase 雲端曲庫同步、GitHub Pages 自動部署，以及實體硬體控制器的介接規劃。
+線上正式端：https://guilty-corn.web.app  
+鏡像預覽端：https://heavenlyshogun.github.io/-_hina/  
 
-## 核心架構與資料流
-
-專案自 v1.1 起進行了核心資料模型的收斂與重構：
-
-* **統一事件模型 (Canonical Event Schema)**：樂譜資料全面統一為 `tick`, `durationTicks`, `k`, `v`, `noteName`, `frequency`, `trackId`。
-* **播放器重構**：`playbackController` 僅讀取正規化後的 canonical events，不再依賴 `startTick`, `pitch`, `velocity`, `key` 等舊版備用欄位。
-* **新 MIDI 匯入**：`midiToSlim.js` 以 `midi-file` 解析原始軌道與事件順序，輸出 Slim V3.2；MusicXML / MXL 也轉成 Slim payload。
-* **舊資料相容**：既有 V2/V3 曲譜仍可讀取，並經 `score.js` 正規化為 canonical runtime events。
-* **Slim 往返**：`scoreToMidi.js` 以原始 `sourceTrackIndex` 合併軌道，保留同 tick 的 program change / note 順序；不含新 metadata 的舊 Slim 繼續走 legacy 匯出路徑。
-* **Slim 軌道契約**：前五欄維持 `[name, channel, instrumentName, programNumber, instrumentFamily]`，後續欄位為 `sourceTrackIndex`、`programChanges`；音符資料保留原始 note-on/off order；真正空白軌道（無音符且無 Program Change）保留 `programNumber = null` 與 `programChanges = []`，不注入偽造的 Program Change。
-* **正式資料契約 (`src/utils/scoreSchema.js`)**：定義 Slim V3.2 (`3.2-ultra-slim`)、編輯器格式 (`2.0`) 與執行期事件 (`1.0-canonical-events`) 的欄位規格、驗證器與舊版升級轉換規則（詳見 `docs/score-schema-and-migration.md`）。
-* **播放生命週期與排程配置**：播放控制器採用預設低延遲排程 Profile（`lookaheadIntervalMs: 40ms`、`scheduleAheadSec: 0.18s`、`playStartDelaySec: 0.06s`），並提供 `conservative` Profile（`25ms / 0.12s / 0.30s`）供 A/B 比較測試。
-* **Firebase 交易與資料安全**：
-  * **版本化不可變 Storage 路徑與公開複本隔離**：超過 500 KB 的大型曲譜私人檔保存於 `artifacts/{appId}/users/{uid}/scores/{scoreId}/score-{versionToken}.json`；公開發布時另行寫入獨立公開路徑 `artifacts/{appId}/publicScores/{publicScoreId}/score-{versionToken}.json`，不外洩私人下載 Token，取消公開或刪除時同步撤銷公開檔並保留私人檔；寫入失敗僅回滾新檔。
-  * **參考連結 XSS 防護與全域容錯**：前後端與 `firestore.rules` 均強制 `reference.url` 僅允許 `http:` / `https:` 協定（≤ 2048 字元），外部連結補齊 `rel="noopener noreferrer"`；應用程式外層由 `ErrorBoundary` 保護，避免單一元件例外造成白畫面。
-  * **首次公開與更新時間戳**：私人譜面首次發布為公開譜面時，私人紀錄保留原始 `createdAt`，新建公開文件則寫入當下 `serverTimestamp()` 以符合 `firestore.rules` 驗證。
-  * **帳號綁定與遷移紀錄 (`migrations/{migrationId}`)**：支援匿名帳號無縫綁定 Google 帳號（保留原 UID）；若 Google 帳號已存在則建立包含 `pending / in_progress / completed / failed` 狀態的遷移帳本，並同步轉移公開譜面所有權。若讀取匿名曲庫失敗則立即中止切換以防止資料遺失。
-  * **安全帳號刪除順序**：先驗證近期登入狀態（必要時透過 `reauthenticateWithPopup` 重新驗證）並確認完整取得待刪曲庫清單後，才執行分批雲端清除（含 `migrations/*` 與公開／私人 Storage 物件）與刪除 Auth 帳號。
-
-## 目錄與文件索引
-
-* **開發者與系統架構**：本文件 (`README.md`)、`專案記憶/01_目前系統總覽.md`
-* **正式資料規格與遷移手冊**：`docs/score-schema-and-migration.md`
-* **雲端儲存正式環境設定**：`docs/firebase-storage-production.md`
-* **公開發布法務與治理檢查清單**：`docs/RELEASE_POLICY_CHECKLIST.md`
-* **樂譜素材工作區 (`風物之琴譜/`)**：
-  * `縮小版可匯入譜面/slim-json/`：網站可直接讀取的高效壓縮 Slim JSON。
-  * `縮小版可匯入譜面/midi/`：轉檔來源 MIDI。
-* **外接硬體工作區 (`外接硬體資訊/`)**：支援 Web MIDI API 外接鍵盤即時輸入 (`src/utils/midiInputHandler.js`)；Hina Lyre 實體硬體規劃見 `外接硬體資訊/硬體計畫資訊.md`。
+《Universe rhythm recorder》是一套結合 **Web 三大分頁音樂工作台** 與 **ESP32 + PAM8403 實體音樂盒** 的軟硬體整合專案。系統以深空星象為視覺主題，開啟即直接進入工作區（免阻擋式歡迎頁、本機離線優先），提供 21 鍵自然音階即時演奏、A-B 循環練習、MIDI 主匯入與標準 `.mid` / ESP32 `song.txt` 匯出，並支援一鍵 Google 登入同步雲端曲庫與批次上傳全部 47 首內建及本機譜面。
 
 ---
 
-## 本機開發指南
+## 一、系統核心架構（軟硬體雙軌整合）
 
-**安裝與啟動開發伺服器**
+### 1. 網頁端工作台（React 19 + Vite 7 + Tone.js + Firebase）
+- **統一事件模型（Canonical Event Schema）**：以不可變 Canonical Runtime Events 為播放核心，支援 Slim V3.2（`3.2-ultra-slim`）、低階 `midi-file` MIDI 往返轉檔與 MusicXML / MXL 匯入（含 Zip Bomb 與 CRC32 防護），並支援完整音域高音播放。
+- **頂部單列導覽 ＋ 三大分頁工作區**（切換分頁不中斷播放）：
+  1. **演奏台（`PianoRoom.jsx`）**：常駐目前曲目選單與播放列、21 鍵自然音階互動琴鍵（MIDI 48–83：`z–m` / `a–j` / `q–u`）、即時 BPM／拍號／移調與 Solo / Band / Orchestra 合奏模式；練習判定 HUD（A-B 循環）、Web MIDI 外接鍵盤與我的歌單採可展開面板。
+  2. **匯入匯出（`ImportExportHub.jsx`，軟硬介接樞紐）**：左欄單一拖放框主打 `.mid / .midi` 匯入（自動相容 `.json / .musicxml / .mxl`，單檔即載即聽，多檔進入本機暫存清單並可串接）；右欄直達 **匯出標準 MIDI（`.mid`）** 與專供 ESP32 SD 卡讀取的 **匯出 `song.txt`（`MIDI_NOTE,DURATION_MS,GAP_MS`）**，次要列提供 JSON 譜面與離線渲染 `TRACK01.WAV`。
+  3. **雲端與編輯（`ScoreLibrary.jsx` + `ScoreEditor.jsx`）**：一鍵 Google 登入、**一鍵上傳全部本機譜面**（自動合併 47 首內建曲庫與本機暫存檔，附即時進度條、穩定 ID 去重與 200 筆曲庫上限）、個人雲端曲庫、玩家共享曲庫（`?scoreId=` 分享與取消公開）與譜面細部編輯器（3 秒 debounce 自動同步）。
+- **本機離線優先與資安防護**：
+  - 未登入或離線時完全不阻擋演奏、編輯、MIDI 匯入與 MIDI／ESP32 `song.txt` 匯出，且無紅色報錯遮罩。
+  - 雲端寫入前自動執行 `firestore.rules` 欄位邊界清洗與壓縮 JSON 序列化；參考連結強制 `http:` / `https:` 白名單防 XSS；超過 500 KB 之公開大譜面隔離存放於獨立公開 Storage 路徑。
 
-```bash
-# 使用 package-lock.json 進行可重現安裝
-npm ci
-
-# 啟動開發伺服器（預設埠號 3000）
-npm run dev
-
-# 允許區網內其他裝置連線同步檢視
-npm run dev:host
-```
-
-### 環境變數 (`.env`)
-
-請複製 `.env.example` 建立 `.env` 檔案並填入對應數值（切勿將 `.env` 或 `.env.local` 納入 Git 版本控制）：
-
-| 變數名稱 | 說明 |
-| --- | --- |
-| `VITE_APP_ID` | 應用程式 ID，預設為 `universe-rhythm-recorder` |
-| `VITE_FIREBASE_CONFIG` | Firebase 專案設定（單行 JSON 字串，須包含 `apiKey`, `authDomain`, `projectId`, `storageBucket`, `messagingSenderId`, `appId` 全部六個有效欄位；範例請填「這裡貼你的金鑰」，亦可改用下方獨立欄位） |
-| `VITE_FIREBASE_API_KEY` | Firebase Web API Key（當未設定 `VITE_FIREBASE_CONFIG` 時使用，值為「這裡貼你的金鑰」） |
-| `VITE_FIREBASE_AUTH_DOMAIN` | Firebase Auth 網域 |
-| `VITE_FIREBASE_PROJECT_ID` | Firebase Project ID |
-| `VITE_FIREBASE_STORAGE_BUCKET` | Firebase Storage Bucket |
-| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Firebase Messaging Sender ID |
-| `VITE_FIREBASE_APP_ID` | Firebase Web App ID |
-| `VITE_FIREBASE_APPCHECK_SITE_KEY` | 選填，Firebase App Check reCAPTCHA v3 Site Key（值為「這裡貼你的金鑰」） |
-| `VITE_CUSTOM_DOMAIN` | 選填，自訂網域（設定後部署 GitHub Pages 時會自動產生 CNAME 並改用 `/` base path） |
-| `VITE_SITE_ORIGIN` | 選填，正式站點絕對來源網址（用於壓印 OpenGraph / Twitter 預覽圖網址） |
-| `VITE_PUBLIC_BASE` | 選填，覆寫建置的 public base path |
-| `VITE_GITHUB_PAGES_REPO` | 選填，GitHub Pages repo 名稱，預設 `-_hina` |
-| `VITE_USE_STORAGE_SCORE_LIBRARY` | 選填，設為 `true` 時 Firebase build 會將曲庫外部化至 Firebase Storage |
-| `VITE_SOUNDFONT_BASE_URL` | 選填，自訂 SoundFont 音源鏡像來源（若非預設來源需同步放行於 `firebase.json` CSP `connect-src` / `media-src`） |
-| `VITE_TONE_SAMPLES_BASE_URL` | 選填，自訂 Tone 取樣鏡像來源（若非預設來源需同步放行於 `firebase.json` CSP `connect-src` / `media-src`） |
-| `VITE_DEV_HOST` | 開發環境 Host，預設為 `0.0.0.0` |
-| `VITE_DEV_PORT` | 開發環境 Port，預設為 `3000` |
-| `VITE_STRICT_PORT` | 設為 `true` 時埠號被佔用直接中止而非遞增（預設 `false`） |
-| `VITE_HMR_CLIENT_PORT` | 選填，熱更新 Client Port 指定 |
-| `VITE_USE_POLLING` | 設為 `true` 開啟輪詢偵測檔案變更（預設 `false`） |
-
-**本機離線模式 vs 雲端功能說明：**
-- **無需 Firebase 即可完整使用**：內建 47 首曲庫載入與播放、21 鍵風物之詩琴即時彈奏、A-B 段落循環與跟彈計分、MIDI / MusicXML / MXL 匯入與匯出、WAV 離線算圖、ESP32 `song.txt` 匯出、Web MIDI 外接鍵盤。
-- **需完整有效 Firebase 設定方可使用**：匿名 / Google 帳號登入、個人雲端曲庫儲存與同步、公開譜面分享與複製、雲端帳號資料刪除。若 Firebase 欄位留空或為範例預設值，系統會自動降級至本機離線模式且不阻擋上述本機功能。
-
-*註：舊版 `VITE_INITIAL_AUTH_TOKEN` 已停用並自前端設定移除，避免將固定長期憑證打包進公開前端資源。*
+### 2. 硬體端播放器（ESP32 DevKit + PAM8403 雙喇叭 + 實體三鍵）
+- **主力方案（v4.1 PAM8403 實體三鍵脫機版）**：`外接硬體資訊/06_universe_rhythm_pam8403_all_in_one/06_universe_rhythm_pam8403_all_in_one.ino`
+  - **實測進度（2026-12-05）**：PAM8403 雙喇叭已成功發聲且雜音輕微，實機驗證 MicroSD `.txt` 播歌流程；v4.1 修復序列埠換行符 `\r`/`\n` 誤中斷 Bug，中間「播放／暫停鍵（`GPIO 33`）」已運作，左右兩顆切歌鍵待改接 `GPIO 13` / `GPIO 4` 完善；極高音段受限於 8-bit DAC 與小喇叭硬體音域（同曲於網頁端可完整輸出）。
+  - **PAM8403 功放模組**：`power+` ➔ `5V (VIN)`、`power-` ➔ `GND`、`in L` ➔ `GPIO 25`、`in G` ➔ `GND`、`in R` ➔ `GPIO 26`（`lout-` 與 `rout-` 各自獨立接 4Ω 3W 雙喇叭，嚴禁接地）。
+  - **SSD1306 OLED（0.96 吋 I2C）**：`VCC` ➔ `3V3`、`GND` ➔ `GND`、`SDA` ➔ `GPIO 21`、`SCL` ➔ `GPIO 32`。
+  - **MicroSD 讀卡模組（VSPI）**：`VCC` ➔ `5V`、`GND` ➔ `GND`、`CS` ➔ `GPIO 5`、`SCK` ➔ `GPIO 18`、`MISO` ➔ `GPIO 19`、`MOSI` ➔ `GPIO 23`。
+  - **實體三鍵控制（`INPUT_PULLUP`，另一腳皆接 `GND`）**：播放／暫停 `GPIO 33`（已運作）、上一首 `GPIO 16`（可改 `13`）、下一首 `GPIO 17`（可改 `4`）。
+- **對照實驗（MAX98357A I2S）**：`外接硬體資訊/放大器/max98/MAX98357A.ino`（實測無聲，留存作為實驗對照紀錄，主力定案採用 PAM8403）。
 
 ---
 
-## 測試與 CI 發布閘門
+## 二、本機開發、測試與部署
 
-CI (`ci.yml`) 與部署工作流程 (`deploy.yml`) 均將測試設為強制發布閘門 (Release Gate)：
+### 1. 環境變數設定
+複製 `.env.example` 為 `.env.local`，並填入你的 Firebase 專案組態（嚴禁將 `.env` 或 `.env.local` 提交至 Git；所有金鑰與 Token 請替換「這裡貼你的金鑰」）：
 
-```bash
-# 1. 執行靜態檢查（ESLint）與 97 項單元測試（MIDI/Slim 往返、Schema 契約、MXL 防護、XSS 過濾、Firebase 公開隔離與遷移、SW 策略、播放引擎穩定性）
-npm run lint
-
-# 2. 執行 Firebase Firestore & Storage Emulator 安全規則驗證（需安裝 Java 21）
-npx firebase emulators:exec --only firestore,storage --project demo-hina-ci "npm run test:rules:emulator"
-
-# 3. 驗證雙平台正式建置（自動壓印 SW 版本雜湊與 PNG 資產）
-npm run build
-npm run build:pages
-
-# 4. 執行 Playwright E2E Smoke Tests（7 項）
-npx playwright install chromium
-npm run test:e2e
+```env
+VITE_FIREBASE_CONFIG={"apiKey":"這裡貼你的金鑰","authDomain":"guilty-corn.firebaseapp.com","projectId":"guilty-corn","storageBucket":"guilty-corn.firebasestorage.app","messagingSenderId":"這裡貼你的金鑰","appId":"這裡貼你的金鑰"}
+VITE_APP_ID=universe-rhythm-recorder
+VITE_FIREBASE_APPCHECK_SITE_KEY=這裡貼你的金鑰
 ```
 
----
+> 亦可改用拆開欄位（`VITE_FIREBASE_API_KEY`、`VITE_FIREBASE_AUTH_DOMAIN`、`VITE_FIREBASE_PROJECT_ID`、`VITE_FIREBASE_STORAGE_BUCKET`、`VITE_FIREBASE_MESSAGING_SENDER_ID`、`VITE_FIREBASE_APP_ID`）或由 AI Studio 自動佈建之 `firebase-applet-config.json`；未填寫時自動進入本機離線模式。
 
-## 部署與網域設定
+### 2. 常用指令（Windows PowerShell 建議使用 `npm.cmd`）
 
-本專案支援 GitHub Pages 與 Firebase Hosting 雙平台部署。
+```powershell
+# 安裝依賴
+npm.cmd ci
 
-### 部署指令
+# 啟動本機開發伺服器（預設埠號 3000）
+npm.cmd run dev
 
-```bash
-npm run build:pages    # 建置 GitHub Pages 版本 (base path: /-_hina/)
-npm run build:firebase # 建置 Firebase Hosting 版本 (base path: /)
-npm run preview:pages  # 本機預覽 GitHub Pages 建置結果
+# 執行靜態檢查（ESLint）與全部 97 項單元測試
+npm.cmd run lint
+
+# 建置 Firebase Hosting (dist-fb) 與 GitHub Pages (dist-gh)
+npm.cmd run build:firebase
+npm.cmd run build:pages
+
+# 部署至 Firebase 正式端
+npx firebase deploy --only firestore:rules,firestore:indexes,hosting --project guilty-corn
 ```
 
-### GitHub Actions 設定
-
-1. **Repository Variables**：
-   * `VITE_APP_ID`（預設 `universe-rhythm-recorder`）
-   * `VITE_FIREBASE_APPCHECK_SITE_KEY`（選填，啟用 reCAPTCHA v3 App Check，值填「這裡貼你的金鑰」）
-   * `VITE_CUSTOM_DOMAIN`（選填，設定自訂網域）
-2. **Repository Secrets**：
-   * `VITE_FIREBASE_CONFIG`（Firebase Web 設定 JSON，值填「這裡貼你的金鑰」）
-
+### 3. 目錄與文件索引
+- **工作交接與檔案對照表**：`專案記憶/工作接續記憶.md`（即 `交接.md`）
+- **專案記憶總索引（10 份主題記憶）**：`專案記憶/00_專案記憶索引.md`
+- **外接硬體與 ESP32 韌體索引**：`外接硬體資訊/00_外接硬體資訊索引.md`
+- **正式資料規格與遷移手冊**：`docs/score-schema-and-migration.md`
+- **公開發布治理檢查清單**：`docs/RELEASE_POLICY_CHECKLIST.md`

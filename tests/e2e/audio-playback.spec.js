@@ -4,7 +4,9 @@ import { enterWorkspace } from './helpers/enterWorkspace.js';
 test('loads the default slim score and starts audible playback state', async ({ page }) => {
   await enterWorkspace(page);
 
+  await page.getByRole('tab', { name: '雲端與編輯' }).click();
   await expect(page.locator('#editor textarea')).toHaveValue(/surges_slim/);
+  await page.getByRole('tab', { name: '演奏台' }).click();
 
   await page.getByRole('button', { name: 'Soft Lead' }).click();
   await page.keyboard.down('q');
@@ -79,6 +81,7 @@ test('exposes playlist transport controls to browser media-session actions', asy
 
   await enterWorkspace(page);
 
+  await page.locator('details[data-drawer="playlist"] > summary').click();
   await expect(page.locator('#playlist-manager')).toBeVisible();
   await expect(page.locator('#playlist-manager').getByRole('button', { name: /播放|暫停/ }).first()).toBeVisible();
   await expect(page.getByRole('button', { name: '上一首' })).toBeVisible();

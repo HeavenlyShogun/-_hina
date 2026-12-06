@@ -8,6 +8,9 @@ const LYRE_NATURAL_MIDI_NOTES = Object.freeze(
   Array.from(LYRE_21_MIDI_NOTE_MAP.keys()).sort((left, right) => left - right),
 );
 
+const DEFAULT_MAX_POLYPHONY = 4;
+const SIMULTANEOUS_WINDOW_MS = 8;
+
 function frequencyToMidi(frequency) {
   const numeric = Number(frequency);
   if (!Number.isFinite(numeric) || numeric <= 0) {
@@ -34,14 +37,14 @@ function snapToNearestLyreMidi(midiNote) {
   return bestNote;
 }
 
-function resolveEventMidiNote(event, { globalKeyOffset = 0, accidentals = {}, snapToLyre21 = true } = {}) {
+function resolveEventMidiNote(event, { globalKeyOffset = 0, accidentals = {}, snapToLyre21 = false } = {}) {
   const key = event?.k ?? event?.key;
   const baseKeyMidi = key ? KEY_TO_MIDI_NOTE_MAP.get(key) : null;
-  const rawMidi = Number.isFinite(Number(event?.midi)) && Number(event.midi) > 0
+  const rawMidi = Number.isFinite(Number(event?.midi)) && Number(event.midi) >= 0
     ? Math.round(Number(event.midi))
     : baseKeyMidi ?? frequencyToMidi(event?.frequency ?? KEY_INFO_MAP[key]?.f);
 
-  if (!Number.isFinite(rawMidi) || rawMidi <= 0) {
+  if (!Number.isFinite(rawMidi) || rawMidi < 0) {
     return null;
   }
 
@@ -91,12 +94,84 @@ function ticksToSeconds(tick, tempo) {
 }
 
 /**
- * Converts a score into the ESP32 Hina Lyre SD card `/song.txt` format:
- * Each line is `MIDI_NOTE,DURATION_MS,GAP_MS`.
+ * Selects up to `maxPolyphony` distinct pitches from a simultaneous chord group.
+ * Always preserves the highest note (melody) and lowest note (bass foundation),
+ * filling remaining slots with representative interior chord tones.
+ */
+function selectPolyphonicVoices(notes, maxPolyphony = DEFAULT_MAX_POLYPHONY) {
+  const safeLimit = Math.max(1, Math.min(8, Math.round(Number(maxPolyphony) || DEFAULT_MAX_POLYPHONY)));
+  const byMidi = new Map();
+
+  for (const note of notes) {
+    const existing = byMidi.get(note.midiNote);
+    if (!existing || note.durationMs > existing.durationMs) {
+      byMidi.set(note.midiNote, note);
+    }
+  }
+
+  const ascending = Array.from(byMidi.values()).sort((a, b) => a.midiNote - b.midiNote);
+  if (ascending.length <= safeLimit) {
+    return ascending;
+  }
+
+  if (safeLimit === 1) {
+    return [ascending[ascending.length - 1]];
+  }
+
+  const selected = [ascending[0], ascending[ascending.length - 1]];
+  const interior = ascending.slice(1, -1);
+  const remainingSlots = safeLimit - 2;
+
+  for (let slot = 0; slot < remainingSlots; slot += 1) {
+    const ratio = (slot + 1) / (remainingSlots + 1);
+    const pickIdx = Math.min(interior.length - 1, Math.floor(ratio * interior.length));
+    const candidate = interior[pickIdx];
+    if (candidate && !selected.some((item) => item.midiNote === candidate.midiNote)) {
+      selected.push(candidate);
+    }
+  }
+
+  // Fallback fill if rounding collided
+  if (selected.length < safeLimit) {
+    for (let idx = interior.length - 1; idx >= 0 && selected.length < safeLimit; idx -= 1) {
+      if (!selected.some((item) => item.midiNote === interior[idx].midiNote)) {
+        selected.push(interior[idx]);
+      }
+    }
+  }
+
+  return selected.sort((a, b) => a.midiNote - b.midiNote);
+}
+
+/**
+ * Builds a clean `.txt` filename from a score title suitable for MicroSD root directories.
+ */
+export function buildEsp32SongFilename(title, fallback = 'song') {
+  const cleaned = String(title || '')
+    .replace(/\.txt$/iu, '')
+    .replace(/[\\/:*?"<>|\r\n]+/gu, '_')
+    .replace(/\s+/gu, '_')
+    .replace(/^_+|_+$/gu, '')
+    .slice(0, 64);
+
+  const base = cleaned || fallback;
+  return `${base}.txt`;
+}
+
+/**
+ * Converts a score into the ESP32 Hina Lyre SD card `.txt` format.
+ *
+ * Defaults to full original MIDI range (0-127, exact semitones, `snapToLyre21: false`)
+ * and polyphonic chord output (`polyphonic: true`, up to 4 voices):
+ * - Single note: `MIDI_NOTE,DURATION_MS,GAP_MS`
+ * - Multi-note chord: `NOTE1+NOTE2+NOTE3,DURATION_MS,GAP_MS`
+ * - Rest: `0,DURATION_MS,0`
+ *
+ * Set `{ polyphonic: false }` for legacy single-note ESP32 firmware compatibility.
  *
  * @param {object|string} score - Score source (V2 JSON, Slim V3.2, or text).
  * @param {object} [options] - Export options.
- * @returns {string} Formatted `/song.txt` content.
+ * @returns {string} Formatted ESP32 `.txt` content.
  */
 export function exportScoreToEsp32SongTxt(score, options = {}) {
   const normalizeOptions = {};
@@ -107,7 +182,19 @@ export function exportScoreToEsp32SongTxt(score, options = {}) {
   if (options.globalKeyOffset !== undefined) normalizeOptions.globalKeyOffset = options.globalKeyOffset;
 
   const baseNormalized = normalizeScoreSource(score, normalizeOptions);
-  const normalized = options.playbackMode
+  const snapToLyre21 = options.snapToLyre21 === true;
+  const polyphonic = options.polyphonic !== false;
+  const maxPolyphony = Math.max(1, Math.min(8, Math.round(Number(options.maxPolyphony) || DEFAULT_MAX_POLYPHONY)));
+  const chordStrategy = options.chordStrategy || 'highest';
+
+  // Preserve full original MIDI pitches by skipping Solo's 21-key pitch folding unless explicitly requested;
+  // multi-track modes ('band' / 'orchestra') do not fold pitches and are honored so muted/soloed tracks stay respected.
+  const shouldApplyModeFilter = Boolean(options.playbackMode) && (
+    options.applyPlaybackModeFilter === true
+    || options.playbackMode === 'band'
+    || options.playbackMode === 'orchestra'
+  );
+  const normalized = shouldApplyModeFilter
     ? applyPlaybackMode(
       baseNormalized,
       options.playbackMode,
@@ -117,8 +204,6 @@ export function exportScoreToEsp32SongTxt(score, options = {}) {
     : baseNormalized;
 
   const tempo = createTempoMap(normalized.playback);
-  const snapToLyre21 = options.snapToLyre21 !== false;
-  const chordStrategy = options.chordStrategy || 'highest';
   const rawNotes = (normalized.events || [])
     .filter((event) => (
       !event?.isRest
@@ -167,11 +252,11 @@ export function exportScoreToEsp32SongTxt(score, options = {}) {
     throw new Error('目前譜面沒有可匯出的有效音符。');
   }
 
-  // Group simultaneous notes (within 8ms window) into monophonic events for VS1053B /song.txt
+  // Group simultaneous notes (within 8ms window) into chord/monophonic events
   const groupedEvents = [];
   for (const note of rawNotes) {
     const previousGroup = groupedEvents[groupedEvents.length - 1];
-    if (previousGroup && Math.abs(note.startMs - previousGroup.startMs) <= 8) {
+    if (previousGroup && Math.abs(note.startMs - previousGroup.startMs) <= SIMULTANEOUS_WINDOW_MS) {
       previousGroup.notes.push(note);
     } else {
       groupedEvents.push({
@@ -181,10 +266,10 @@ export function exportScoreToEsp32SongTxt(score, options = {}) {
     }
   }
 
-  const monophonicSeq = [];
-  if ( groupedEvents[0].startMs > 20 ) {
-    monophonicSeq.push({
-      midiNote: 0,
+  const outputSeq = [];
+  if (groupedEvents[0].startMs > 20) {
+    outputSeq.push({
+      noteSpec: '0',
       durationMs: groupedEvents[0].startMs,
       gapMs: 0,
     });
@@ -193,23 +278,34 @@ export function exportScoreToEsp32SongTxt(score, options = {}) {
   for (let index = 0; index < groupedEvents.length; index += 1) {
     const group = groupedEvents[index];
     const nextGroup = groupedEvents[index + 1] ?? null;
-    const sortedCandidates = [...group.notes].sort((a, b) => (
-      chordStrategy === 'lowest' ? a.midiNote - b.midiNote : b.midiNote - a.midiNote
-    ));
-    const chosen = sortedCandidates[0];
+
+    let selectedNotes;
+    if (polyphonic) {
+      selectedNotes = selectPolyphonicVoices(group.notes, maxPolyphony);
+    } else {
+      const sortedCandidates = [...group.notes].sort((a, b) => (
+        chordStrategy === 'lowest' ? a.midiNote - b.midiNote : b.midiNote - a.midiNote
+      ));
+      selectedNotes = [sortedCandidates[0]];
+    }
+
+    const baseDurationMs = selectedNotes.reduce(
+      (maxDur, item) => Math.max(maxDur, item.durationMs),
+      selectedNotes[0].durationMs,
+    );
     const availableWindowMs = nextGroup
       ? Math.max(25, nextGroup.startMs - group.startMs)
-      : chosen.durationMs;
+      : baseDurationMs;
 
     const durationMs = nextGroup
-      ? Math.max(20, Math.min(chosen.durationMs, Math.max(20, availableWindowMs - 5)))
-      : Math.max(25, chosen.durationMs);
+      ? Math.max(20, Math.min(baseDurationMs, Math.max(20, availableWindowMs - 5)))
+      : Math.max(25, baseDurationMs);
     const gapMs = nextGroup
       ? Math.max(0, nextGroup.startMs - (group.startMs + durationMs))
       : 120;
 
-    monophonicSeq.push({
-      midiNote: chosen.midiNote,
+    outputSeq.push({
+      noteSpec: selectedNotes.map((item) => item.midiNote).join('+'),
       durationMs: Math.round(durationMs),
       gapMs: Math.round(gapMs),
     });
@@ -218,13 +314,21 @@ export function exportScoreToEsp32SongTxt(score, options = {}) {
   const title = String(options.title || score?.meta?.displayTitle || score?.meta?.title || 'Hina Lyre Score')
     .replace(/[\r\n]+/gu, ' ')
     .trim();
+  const modeSummary = polyphonic
+    ? `Full MIDI Range (0-127) · Polyphonic up to ${maxPolyphony} voices`
+    : (snapToLyre21 ? 'Lyre 21-Key Snapped · Monophonic' : 'Full MIDI Range (0-127) · Monophonic');
+  const formatSpec = polyphonic
+    ? 'MIDI_NOTE[+MIDI_NOTE...],DURATION_MS,GAP_MS'
+    : 'MIDI_NOTE,DURATION_MS,GAP_MS';
+
   const headerLines = [
-    `# Hina Lyre ESP32 SD Card Song (/song.txt)`,
+    `# Hina Lyre ESP32 SD Card Song (${polyphonic ? 'v4.2 Polyphonic' : 'Monophonic Compat'})`,
     `# Title: ${title}`,
-    `# Format: MIDI_NOTE,DURATION_MS,GAP_MS`,
+    `# Mode: ${modeSummary}`,
+    `# Format: ${formatSpec}`,
   ];
-  const bodyLines = monophonicSeq.map(
-    (entry) => `${entry.midiNote},${entry.durationMs},${entry.gapMs}`,
+  const bodyLines = outputSeq.map(
+    (entry) => `${entry.noteSpec},${entry.durationMs},${entry.gapMs}`,
   );
 
   return `${[...headerLines, ...bodyLines].join('\n')}\n`;
@@ -238,11 +342,13 @@ export function downloadEsp32SongTxt(score, options = {}) {
   const blob = new Blob([textContent], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
+  const filename = options.filename
+    || buildEsp32SongFilename(options.title || score?.meta?.displayTitle || score?.meta?.title, 'song');
   link.href = url;
-  link.download = options.filename || 'song.txt';
+  link.download = filename;
   document.body.appendChild(link);
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return textContent;
+  return { filename, textContent };
 }

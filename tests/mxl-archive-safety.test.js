@@ -649,10 +649,28 @@ test('fetchStoredScoreRawText and isAllowedStorageDownloadUrl block untrusted or
   );
 });
 
-test('getFirebaseConfig and getFirebaseConfigError reject placeholder YOUR_API_KEY values without calling Firebase Auth', async () => {
-  const { getFirebaseConfig, getFirebaseConfigError } = await import('../src/config/appConfig.js');
-  assert.equal(getFirebaseConfig(), null);
-  assert.match(getFirebaseConfigError() || '', /缺少 Firebase 設定|範例預設值/u);
+test('Firebase config validation rejects placeholder YOUR_API_KEY values and returns valid provisioned config when available', async () => {
+  const {
+    getFirebaseConfig,
+    isPlaceholderFirebaseValue,
+    validateFirebaseConfig,
+  } = await import('../src/config/appConfig.js');
+  const placeholderResult = validateFirebaseConfig('', {
+    VITE_FIREBASE_API_KEY: 'YOUR_API_KEY',
+    VITE_FIREBASE_AUTH_DOMAIN: 'demo.firebaseapp.com',
+    VITE_FIREBASE_PROJECT_ID: 'demo',
+    VITE_FIREBASE_STORAGE_BUCKET: 'demo.appspot.com',
+    VITE_FIREBASE_MESSAGING_SENDER_ID: '123456',
+    VITE_FIREBASE_APP_ID: '1:123456:web:abcdef',
+  });
+  assert.equal(placeholderResult.config, null);
+  assert.match(placeholderResult.error || '', /缺少 Firebase 設定|範例預設值/u);
+
+  const activeConfig = getFirebaseConfig();
+  if (activeConfig) {
+    assert.equal(isPlaceholderFirebaseValue(activeConfig.apiKey), false);
+    assert.ok(activeConfig.projectId);
+  }
 });
 
 test('inflateRaw preserves deflate-raw stream errors without masking them behind deflate zlib header fallback', async () => {
@@ -698,7 +716,17 @@ test('exportScoreToEsp32SongTxt generates valid monophonic MIDI_NOTE,DURATION_MS
     ],
   };
 
-  const songTxt = exportScoreToEsp32SongTxt(slimScore);
+  // Default v4.2 export preserves chords as NOTE1+NOTE2,DURATION_MS,GAP_MS
+  const polyTxt = exportScoreToEsp32SongTxt(slimScore);
+  const polyLines = polyTxt
+    .trim()
+    .split('\n')
+    .filter((line) => !line.startsWith('#'));
+  assert.equal(polyLines.length, 3);
+  assert.equal(polyLines[1].split(',')[0], '64+67');
+
+  // Monophonic compatibility mode collapses simultaneous chord notes to the highest pitch
+  const songTxt = exportScoreToEsp32SongTxt(slimScore, { polyphonic: false });
   const lines = songTxt
     .trim()
     .split('\n')

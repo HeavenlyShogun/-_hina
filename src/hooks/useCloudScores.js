@@ -6,12 +6,16 @@ import {
   deleteScore,
   deleteScoresInBatches,
   deleteUserAccountAndData,
+  handleFirestoreError,
   linkOrSignInWithGoogle,
   loadScore,
   loadPublicScore,
   logFirebasePermissionDebugHint,
+  OperationType,
   publishScore,
   saveScore,
+  signInWithGoogle,
+  signOutFirebase,
   subscribeToPublicScores,
   subscribeToScores,
   unpublishScore,
@@ -28,9 +32,17 @@ function resolvePayloadStorageId(title, payload) {
   ).trim();
 }
 
-function reportCloudError(error) {
+function reportCloudError(error, operationType = null, path = null, auth = null) {
   logFirebasePermissionDebugHint(error);
-  console.warn('Cloud library notice:', error?.message || error);
+  if (operationType) {
+    try {
+      handleFirestoreError(error, operationType, path, auth);
+    } catch {
+      // Structured diagnostics logged; keep offline-first UI resilient.
+    }
+  } else {
+    console.warn('Cloud library notice:', error?.message || error);
+  }
 }
 
 export function useCloudScores() {
@@ -41,6 +53,8 @@ export function useCloudScores() {
   const [cloudStatus, setCloudStatus] = useState('idle');
   const [cloudError, setCloudError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isAuthenticating, setIsAuthenticating] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
 
   const userRef = useRef(null);
   const firebaseCtxRef = useRef(null);
@@ -58,6 +72,14 @@ export function useCloudScores() {
     firebaseCtxRef.current = firebaseCtx;
   }, [firebaseCtx]);
 
+  const handleAuthUserChange = useCallback((nextUser) => {
+    userRef.current = nextUser ?? null;
+    setUser(nextUser ?? null);
+    if (firebaseCtxRef.current) {
+      setCloudStatus(nextUser ? 'ready' : 'signed-out');
+    }
+  }, []);
+
   const ensureCloudConnection = useCallback(async () => {
     if (firebaseCtxRef.current) return firebaseCtxRef.current;
     if (connectPromiseRef.current) return connectPromiseRef.current;
@@ -71,21 +93,22 @@ export function useCloudScores() {
 
     setCloudStatus('loading');
     setCloudError('');
-    connectPromiseRef.current = connectFirebaseAuth(setUser)
+    connectPromiseRef.current = connectFirebaseAuth(handleAuthUserChange)
       .then((result) => {
         if (!result?.ctx) {
           setCloudStatus('unavailable');
-          setCloudError(getFirebaseConfigError() || 'Firebase 尚未連線，請確認環境設定。');
+          setCloudError(getFirebaseConfigError() || 'Firebase 尚未連線，本機演奏與匯入匯出不受影響。');
           return null;
         }
 
         authUnsubscribeRef.current?.();
         authUnsubscribeRef.current = result.unsubscribe;
-        userRef.current = result.user ?? userRef.current;
+        const resolvedUser = result.user ?? null;
+        userRef.current = resolvedUser;
         firebaseCtxRef.current = result.ctx;
-        setUser(result.user ?? userRef.current);
+        setUser(resolvedUser);
         setFirebaseCtx(result.ctx);
-        setCloudStatus('ready');
+        setCloudStatus(resolvedUser ? 'ready' : 'signed-out');
         return result.ctx;
       })
       .catch((error) => {
@@ -93,11 +116,11 @@ export function useCloudScores() {
         const code = String(error?.code ?? '');
         if (code.includes('api-key-not-valid') || code.includes('invalid-api-key')) {
           setCloudStatus('unavailable');
-          setCloudError('Firebase API Key 無效或尚未設定，雲端曲庫已切換為離線模式。');
+          setCloudError('Firebase API Key 無效或尚未設定，本機功能維持正常。');
           return null;
         }
         setCloudStatus('error');
-        setCloudError(error?.message || 'Firebase 連線失敗。');
+        setCloudError(error?.message || 'Firebase 初始化未完成，本機功能維持正常。');
         return null;
       })
       .finally(() => {
@@ -105,55 +128,107 @@ export function useCloudScores() {
       });
 
     return connectPromiseRef.current;
-  }, []);
+  }, [handleAuthUserChange]);
 
+  // Subscribe to private user scores ONLY when authenticated with Google
   useEffect(() => {
-    if (!firebaseCtx || !user) {
-      scoresUnsubscribeRef.current?.();
-      if (!user) {
-        setSavedScores([]);
-        scoreCacheRef.current.clear();
-      }
+    scoresUnsubscribeRef.current?.();
+    if (!firebaseCtx || !user?.uid) {
+      setSavedScores([]);
+      scoreCacheRef.current.clear();
       return undefined;
     }
 
-    scoresUnsubscribeRef.current?.();
-    publicScoresUnsubscribeRef.current?.();
     const unsubscribe = subscribeToScores(
       firebaseCtx,
       user.uid,
       (scores) => {
         setSavedScores(scores);
+        setCloudError('');
       },
       (error) => {
-        reportCloudError(error);
-        setCloudStatus('error');
-        setCloudError(error?.message || 'Firestore 訂閱失敗。');
+        reportCloudError(error, OperationType.LIST, `artifacts/${firebaseCtx.appId}/users/${user.uid}/scoreSummaries`, firebaseCtx.auth);
+        setCloudError(error?.message || '讀取我的雲端譜面時發生問題。');
       },
     );
     scoresUnsubscribeRef.current = unsubscribe;
+
+    return () => {
+      unsubscribe();
+    };
+  }, [firebaseCtx, user?.uid]);
+
+  // Subscribe to public shared scores when Firebase context is ready
+  useEffect(() => {
+    publicScoresUnsubscribeRef.current?.();
+    if (!firebaseCtx) {
+      setPublicScores([]);
+      return undefined;
+    }
+
     const unsubscribePublic = subscribeToPublicScores(
       firebaseCtx,
       (scores) => {
         setPublicScores(scores);
       },
       (error) => {
-        reportCloudError(error);
-        setCloudStatus('error');
-        setCloudError(error?.message || 'Firestore 公開譜庫讀取失敗');
+        reportCloudError(error, OperationType.LIST, `artifacts/${firebaseCtx.appId}/publicScoreSummaries`, firebaseCtx.auth);
       },
     );
     publicScoresUnsubscribeRef.current = unsubscribePublic;
+
     return () => {
-      unsubscribe();
       unsubscribePublic();
     };
-  }, [firebaseCtx, user]);
+  }, [firebaseCtx]);
 
   useEffect(() => () => {
     authUnsubscribeRef.current?.();
     scoresUnsubscribeRef.current?.();
     publicScoresUnsubscribeRef.current?.();
+  }, []);
+
+  const signInGoogle = useCallback(async () => {
+    setIsAuthenticating(true);
+    setCloudError('');
+    try {
+      const ctx = await ensureCloudConnection();
+      if (!ctx) {
+        return null;
+      }
+      const nextUser = await signInWithGoogle(ctx);
+      if (nextUser) {
+        userRef.current = nextUser;
+        setUser(nextUser);
+        setCloudStatus('ready');
+      }
+      return nextUser;
+    } catch (error) {
+      reportCloudError(error);
+      setCloudError(error?.message || 'Google 登入未完成。');
+      return null;
+    } finally {
+      setIsAuthenticating(false);
+    }
+  }, [ensureCloudConnection]);
+
+  const signOutCloud = useCallback(async () => {
+    const ctx = firebaseCtxRef.current;
+    if (!ctx) return true;
+    try {
+      await signOutFirebase(ctx);
+      scoreCacheRef.current.clear();
+      setSavedScores([]);
+      userRef.current = null;
+      setUser(null);
+      setCloudStatus('signed-out');
+      setCloudError('');
+      return true;
+    } catch (error) {
+      reportCloudError(error);
+      setCloudError(error?.message || '登出失敗。');
+      return false;
+    }
   }, []);
 
   const getConnectedUser = useCallback(async () => {
@@ -184,7 +259,7 @@ export function useCloudScores() {
       setCloudError('');
       return fullScore;
     } catch (error) {
-      reportCloudError(error);
+      reportCloudError(error, OperationType.GET, `artifacts/${connection.ctx.appId}/users/${connection.uid}/scores/${id}`, connection.ctx.auth);
       setCloudError(error?.message || 'Firestore 譜面讀取失敗。');
       return null;
     }
@@ -201,7 +276,7 @@ export function useCloudScores() {
       setCloudError('');
       return true;
     } catch (error) {
-      reportCloudError(error);
+      reportCloudError(error, OperationType.WRITE, `artifacts/${connection.ctx.appId}/users/${connection.uid}/scores`, connection.ctx.auth);
       setCloudError(error?.message || 'Firestore 存檔失敗。');
       return false;
     } finally {
@@ -220,7 +295,7 @@ export function useCloudScores() {
       setCloudError('');
       return result;
     } catch (error) {
-      reportCloudError(error);
+      reportCloudError(error, OperationType.WRITE, `artifacts/${connection.ctx.appId}/publicScores`, connection.ctx.auth);
       setCloudError(error?.message || 'Firestore 分享連結生成失敗');
       return null;
     } finally {
@@ -239,7 +314,7 @@ export function useCloudScores() {
       setCloudError('');
       return removed;
     } catch (error) {
-      reportCloudError(error);
+      reportCloudError(error, OperationType.DELETE, `artifacts/${connection.ctx.appId}/publicScores`, connection.ctx.auth);
       setCloudError(error?.message || '取消公開譜面失敗');
       return false;
     } finally {
@@ -256,7 +331,7 @@ export function useCloudScores() {
       setCloudError('');
       return fullScore;
     } catch (error) {
-      reportCloudError(error);
+      reportCloudError(error, OperationType.GET, `artifacts/${ctx.appId}/publicScores/${id}`, ctx.auth);
       setCloudError(error?.message || '公開譜面載入失敗');
       return null;
     }
@@ -271,7 +346,7 @@ export function useCloudScores() {
       setCloudError('');
       return true;
     } catch (error) {
-      reportCloudError(error);
+      reportCloudError(error, OperationType.WRITE, `artifacts/${connection.ctx.appId}/publicScoreSummaries/${publicId}/copies`, connection.ctx.auth);
       setCloudError(error?.message || '公開譜面複製失敗');
       return false;
     }
@@ -286,7 +361,7 @@ export function useCloudScores() {
       setCloudError('');
       return true;
     } catch (error) {
-      reportCloudError(error);
+      reportCloudError(error, OperationType.DELETE, `artifacts/${connection.ctx.appId}/users/${connection.uid}/scores/${id}`, connection.ctx.auth);
       setCloudError(error?.message || 'Firestore 刪除失敗。');
       return false;
     }
@@ -305,28 +380,133 @@ export function useCloudScores() {
       setCloudError('');
       return true;
     } catch (error) {
-      reportCloudError(error);
+      reportCloudError(error, OperationType.DELETE, `artifacts/${connection.ctx.appId}/users/${connection.uid}/scores`, connection.ctx.auth);
       setCloudError(error?.message || 'Firestore 清空曲庫失敗。');
       return false;
     }
   }, [getConnectedUser, savedScores]);
 
-  const uploadCloudScores = useCallback(async (files) => {
+  const uploadCloudScores = useCallback(async (files, options = {}) => {
     const connection = await getConnectedUser();
     if (!connection) return false;
     try {
-      await uploadScores(connection.ctx, connection.uid, files);
+      await uploadScores(connection.ctx, connection.uid, files, options);
       files.forEach((file) => {
         scoreCacheRef.current.delete(resolvePayloadStorageId(file.title, file.payload));
       });
       setCloudError('');
       return true;
     } catch (error) {
-      reportCloudError(error);
+      reportCloudError(error, OperationType.WRITE, `artifacts/${connection.ctx.appId}/users/${connection.uid}/scores`, connection.ctx.auth);
       setCloudError(error?.message || 'Firestore 批次上傳失敗。');
       return false;
     }
   }, [getConnectedUser]);
+
+  const uploadLocalScoreEntries = useCallback(async (entries = [], { skipExisting = true } = {}) => {
+    if (!Array.isArray(entries) || entries.length === 0) {
+      return { total: 0, uploaded: 0, skipped: 0, failed: 0, canceled: false, errors: [] };
+    }
+
+    let connection = await getConnectedUser();
+    if (!connection) {
+      const signedInUser = await signInGoogle();
+      if (!signedInUser) {
+        return { total: entries.length, uploaded: 0, skipped: 0, failed: 0, canceled: true, errors: [] };
+      }
+      connection = await getConnectedUser();
+      if (!connection) {
+        return { total: entries.length, uploaded: 0, skipped: 0, failed: 0, canceled: true, errors: [] };
+      }
+    }
+
+    const existingIds = new Set(savedScores.map((item) => String(item.id || '')));
+    const total = entries.length;
+    let uploaded = 0;
+    let skipped = 0;
+    let failed = 0;
+    const errors = [];
+
+    setIsSaving(true);
+    setCloudError('');
+    setUploadProgress({
+      completed: 0,
+      total,
+      uploaded: 0,
+      skipped: 0,
+      failed: 0,
+      currentTitle: '準備上傳本機譜面...',
+    });
+
+    try {
+      const concurrency = 3;
+      let completed = 0;
+
+      for (let offset = 0; offset < entries.length; offset += concurrency) {
+        const chunk = entries.slice(offset, offset + concurrency);
+        await Promise.all(
+          chunk.map(async (entry) => {
+            const stableId = String(entry.id || entry.slug || entry.title || 'score')
+              .replace(/[\\/]+/g, '-')
+              .slice(0, 120);
+            const title = String(entry.displayTitle || entry.title || stableId).trim().slice(0, 120);
+
+            if (skipExisting && existingIds.has(stableId)) {
+              skipped += 1;
+              completed += 1;
+              setUploadProgress({
+                completed,
+                total,
+                uploaded,
+                skipped,
+                failed,
+                currentTitle: `${title}（已存在，略過）`,
+              });
+              return;
+            }
+
+            try {
+              const loaded = typeof entry.load === 'function' ? await entry.load() : entry;
+              const payload = {
+                ...loaded,
+                id: stableId,
+                title,
+                content: loaded?.content ?? loaded?.payload ?? loaded,
+                sourceType: loaded?.sourceType ?? 'json',
+              };
+              await saveScore(connection.ctx, connection.uid, title, payload);
+              scoreCacheRef.current.delete(stableId);
+              existingIds.add(stableId);
+              uploaded += 1;
+            } catch (error) {
+              failed += 1;
+              errors.push({ title, message: error?.message || String(error) });
+              reportCloudError(error, OperationType.WRITE, `artifacts/${connection.ctx.appId}/users/${connection.uid}/scores/${stableId}`, connection.ctx.auth);
+            } finally {
+              completed += 1;
+              setUploadProgress({
+                completed,
+                total,
+                uploaded,
+                skipped,
+                failed,
+                currentTitle: title,
+              });
+            }
+          }),
+        );
+      }
+
+      if (failed > 0 && uploaded === 0 && skipped === 0) {
+        setCloudError(errors[0]?.message || '本機譜面批次上傳失敗。');
+      }
+
+      return { total, uploaded, skipped, failed, canceled: false, errors };
+    } finally {
+      setIsSaving(false);
+      setUploadProgress(null);
+    }
+  }, [getConnectedUser, savedScores, signInGoogle]);
 
   const linkGoogleAccount = useCallback(async () => {
     const ctx = await ensureCloudConnection();
@@ -336,12 +516,13 @@ export function useCloudScores() {
       if (nextUser) {
         userRef.current = nextUser;
         setUser(nextUser);
+        setCloudStatus('ready');
       }
       setCloudError('');
       return nextUser;
     } catch (error) {
       reportCloudError(error);
-      setCloudError(error?.message || 'Google 帳號綁定失敗。');
+      setCloudError(error?.message || 'Google 帳號登入失敗。');
       return null;
     }
   }, [ensureCloudConnection]);
@@ -359,10 +540,11 @@ export function useCloudScores() {
       setSavedScores([]);
       userRef.current = null;
       setUser(null);
+      setCloudStatus('signed-out');
       setCloudError('');
       return true;
     } catch (error) {
-      reportCloudError(error);
+      reportCloudError(error, OperationType.DELETE, `artifacts/${connection.ctx.appId}/users/${connection.uid}`, connection.ctx.auth);
       setCloudError(error?.message || '刪除雲端帳號與資料失敗。');
       return false;
     }
@@ -375,11 +557,16 @@ export function useCloudScores() {
     cloudStatus,
     cloudError,
     isSaving,
+    isAuthenticating,
+    uploadProgress,
     ensureCloudConnection,
+    signInGoogle,
+    signOutCloud,
     saveCloudScore,
     deleteCloudScore,
     clearAllCloudScores,
     uploadCloudScores,
+    uploadLocalScoreEntries,
     loadCloudScore,
     loadSharedScore,
     shareCloudScore,

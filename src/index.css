@@ -3,8 +3,8 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: light;
-  font-family: "Noto Serif TC", "Noto Serif", serif;
+  color-scheme: dark;
+  font-family: "Noto Sans TC", "Inter", system-ui, -apple-system, sans-serif;
 }
 
 html,
@@ -21,18 +21,17 @@ body {
 
 body {
   margin: 0;
-  background-color: #02030f;
+  background-color: #070b19;
+  color: #f8fafc;
 }
 
 .app-shell {
-  --ui-panel-bg: linear-gradient(145deg, rgba(8, 12, 32, 0.66), rgba(22, 18, 52, 0.46) 52%, rgba(3, 10, 28, 0.58));
-  --ui-panel-border: rgba(219, 234, 254, 0.2);
-  --ui-panel-shadow:
-    0 24px 88px rgba(1, 4, 18, 0.46),
-    0 0 48px rgba(99, 102, 241, 0.1);
+  --ui-panel-bg: rgba(11, 18, 36, 0.66);
+  --ui-panel-border: rgba(148, 163, 184, 0.24);
+  --ui-panel-shadow: 0 12px 32px rgba(2, 6, 23, 0.35);
   min-height: 100vh;
   min-height: 100svh;
-  background-color: #02030f;
+  background-color: transparent;
 }
 
 @supports (height: 100dvh) {
@@ -41,114 +40,33 @@ body {
   }
 }
 
-.app-shell[data-ui-mode='clear'] {
-  --ui-panel-bg: linear-gradient(145deg, rgba(8, 12, 32, 0.18), rgba(42, 35, 88, 0.1));
-  --ui-panel-border: rgba(226, 232, 240, 0.16);
-  --ui-panel-shadow: 0 18px 64px rgba(0, 0, 0, 0.16);
-}
-
 .app-shell .ui-panel {
   background: var(--ui-panel-bg);
   border-color: var(--ui-panel-border);
-  box-shadow:
-    var(--ui-panel-shadow),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    inset 0 -1px 0 rgba(125, 211, 252, 0.08);
+  box-shadow: var(--ui-panel-shadow);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
 .app-shell .ui-panel-light {
-  background:
-    radial-gradient(circle at 12% 0%, rgba(250, 204, 21, 0.16), transparent 30%),
-    linear-gradient(145deg, rgba(226, 232, 255, 0.22), rgba(129, 140, 248, 0.12) 46%, rgba(15, 23, 42, 0.32));
-  color: rgba(241, 245, 249, 0.92) !important;
+  background: rgba(11, 18, 36, 0.64);
+  border-color: rgba(148, 163, 184, 0.28);
+  color: rgba(241, 245, 249, 0.95);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
-.app-shell[data-ui-mode='clear'] .ui-panel-light,
-.app-shell .ui-panel-light[data-panel-mode='clear'] {
-  background:
-    radial-gradient(circle at 12% 0%, rgba(250, 204, 21, 0.08), transparent 34%),
-    linear-gradient(145deg, rgba(226, 232, 255, 0.1), rgba(15, 23, 42, 0.12));
+.app-shell [data-ui-panel='true'] {
+  transition: opacity 240ms ease;
 }
 
-.app-shell .ui-panel[data-panel-mode='normal'] {
-  background:
-    radial-gradient(circle at 15% 0%, rgba(125, 211, 252, 0.12), transparent 34%),
-    linear-gradient(145deg, rgba(8, 12, 32, 0.66), rgba(22, 18, 52, 0.46) 52%, rgba(3, 10, 28, 0.58));
+.app-shell[data-ui-mode='clear'] [data-ui-panel='true'] {
+  opacity: 0.14;
 }
 
-.app-shell .ui-panel[data-panel-mode='clear'] {
-  background: linear-gradient(145deg, rgba(8, 12, 32, 0.18), rgba(42, 35, 88, 0.1));
-}
-
-.app-shell .ui-panel-light[data-panel-mode='normal'] {
-  background:
-    radial-gradient(circle at 12% 0%, rgba(250, 204, 21, 0.16), transparent 30%),
-    linear-gradient(145deg, rgba(226, 232, 255, 0.22), rgba(129, 140, 248, 0.12) 46%, rgba(15, 23, 42, 0.32));
-}
-
-.app-shell header,
-.app-shell main > div,
-.app-shell section > div[class*='rounded-'],
-.app-shell aside,
-.app-shell textarea,
-.app-shell input:not([type='range']),
-.app-shell select {
-  box-shadow:
-    0 18px 68px rgba(1, 4, 18, 0.42),
-    0 0 38px rgba(99, 102, 241, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-.app-shell textarea,
-.app-shell input:not([type='range']),
-.app-shell select {
-  background-color: rgba(7, 10, 29, 0.56) !important;
-  border-color: rgba(191, 219, 254, 0.22) !important;
-  color: rgba(241, 245, 249, 0.94) !important;
-}
-
-.app-shell input::placeholder,
-.app-shell textarea::placeholder {
-  color: rgba(148, 163, 184, 0.7) !important;
-}
-
-.app-shell [class*="bg-black/"] {
-  background-color: rgba(7, 10, 29, 0.44);
-  border-color: rgba(191, 219, 254, 0.18);
-}
-
-.app-shell [class*="bg-slate-950/"],
-.app-shell [class*="bg-slate-900/"] {
-  background-color: rgba(6, 10, 30, 0.52);
-  border-color: rgba(191, 219, 254, 0.18);
-}
-
-.app-shell [class*="bg-slate-50/"],
-.app-shell [class*="bg-white/"] {
-  background-color: rgba(226, 232, 255, 0.13);
-  border-color: rgba(219, 234, 254, 0.18);
-}
-
-.app-shell [class*="backdrop-blur"] {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-}
-
-.app-shell [class*="text-white/"] ,
-.app-shell [class*="text-emerald-50"],
-.app-shell [class*="text-emerald-100"],
-.app-shell [class*="text-amber-50"],
-.app-shell [class*="text-amber-100"],
-.app-shell [class*="text-sky-50"],
-.app-shell [class*="text-sky-100"],
-.app-shell [class*="text-fuchsia-50"],
-.app-shell [class*="text-violet-50"],
-.app-shell [class*="text-violet-100"] {
-  color: rgba(226, 232, 255, 0.92) !important;
-}
-
-.app-shell [class*="border-white/"] {
-  border-color: rgba(219, 234, 254, 0.18) !important;
+.app-shell[data-ui-mode='clear'] [data-ui-panel='true']:hover,
+.app-shell[data-ui-mode='clear'] [data-ui-panel='true']:focus-within {
+  opacity: 0.92;
 }
 
 .starfield-grid {
@@ -328,12 +246,7 @@ body {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background:
-    radial-gradient(circle at 18% 10%, rgba(236, 72, 153, 0.14), transparent 28%),
-    radial-gradient(circle at 82% 18%, rgba(125, 211, 252, 0.12), transparent 26%),
-    radial-gradient(circle at 50% 72%, rgba(168, 85, 247, 0.14), transparent 34%),
-    linear-gradient(180deg, rgba(2, 3, 15, 0.18), rgba(2, 3, 15, 0.56));
-  mix-blend-mode: screen;
+  background: radial-gradient(circle at 50% 42%, transparent 38%, rgba(2, 6, 23, 0.36) 100%);
 }
 
 .app-shell::after {
@@ -343,104 +256,14 @@ body {
   z-index: 0;
   pointer-events: none;
   background-image:
-    radial-gradient(circle at 8% 18%, rgba(255, 255, 255, 0.9) 0 1px, transparent 1.6px),
-    radial-gradient(circle at 28% 64%, rgba(191, 219, 254, 0.85) 0 1px, transparent 1.5px),
-    radial-gradient(circle at 72% 26%, rgba(253, 224, 171, 0.8) 0 1px, transparent 1.7px),
-    radial-gradient(circle at 88% 74%, rgba(255, 255, 255, 0.75) 0 1px, transparent 1.5px);
-  background-size: 240px 240px, 320px 320px, 280px 280px, 360px 360px;
-  opacity: 0.42;
-}
-
-.app-shell header {
-  background:
-    radial-gradient(circle at 10% 0%, rgba(125, 211, 252, 0.16), transparent 32%),
-    radial-gradient(circle at 86% 8%, rgba(250, 204, 21, 0.11), transparent 28%),
-    linear-gradient(145deg, rgba(5, 8, 28, 0.86), rgba(31, 27, 68, 0.72) 58%, rgba(6, 12, 36, 0.82)) !important;
-  border-color: rgba(219, 234, 254, 0.26) !important;
-}
-
-.app-shell header > .pointer-events-none:first-child,
-.app-shell main .pointer-events-none:first-child {
-  opacity: 0.95;
-  background:
-    radial-gradient(circle at top left, rgba(125, 211, 252, 0.13), transparent 30%),
-    radial-gradient(circle at 82% 16%, rgba(250, 204, 21, 0.1), transparent 22%),
-    radial-gradient(circle at 52% 110%, rgba(168, 85, 247, 0.16), transparent 44%) !important;
-}
-
-.app-shell [class*="text-slate-900"],
-.app-shell [class*="text-slate-800"],
-.app-shell [class*="text-slate-700"] {
-  color: rgba(241, 245, 249, 0.9) !important;
-}
-
-.app-shell [class*="text-slate-500"],
-.app-shell [class*="text-slate-400"],
-.app-shell [class*="text-slate-300"],
-.app-shell [class*="text-slate-200"],
-.app-shell [class*="text-slate-100"] {
-  color: rgba(203, 213, 225, 0.84) !important;
-}
-
-.app-shell [class*="text-amber-"],
-.app-shell [class*="text-yellow-"] {
-  color: rgba(253, 224, 171, 0.92) !important;
-}
-
-.app-shell [class*="text-sky-"],
-.app-shell [class*="text-cyan-"],
-.app-shell [class*="text-teal-"],
-.app-shell [class*="text-indigo-"] {
-  color: rgba(191, 219, 254, 0.9) !important;
-}
-
-.app-shell [class*="bg-amber-"],
-.app-shell [class*="bg-yellow-"] {
-  background-color: rgba(250, 204, 21, 0.13) !important;
-  border-color: rgba(253, 224, 171, 0.28) !important;
-}
-
-.app-shell [class*="bg-emerald-"],
-.app-shell [class*="bg-teal-"] {
-  background-color: rgba(45, 212, 191, 0.12) !important;
-  border-color: rgba(153, 246, 228, 0.28) !important;
-}
-
-.app-shell [class*="bg-sky-"],
-.app-shell [class*="bg-cyan-"],
-.app-shell [class*="bg-indigo-"],
-.app-shell [class*="bg-violet-"],
-.app-shell [class*="bg-purple-"] {
-  background-color: rgba(99, 102, 241, 0.14) !important;
-  border-color: rgba(191, 219, 254, 0.26) !important;
-}
-
-.app-shell [class*="border-slate-"],
-.app-shell [class*="border-sky-"],
-.app-shell [class*="border-cyan-"],
-.app-shell [class*="border-indigo-"],
-.app-shell [class*="border-violet-"] {
-  border-color: rgba(191, 219, 254, 0.24) !important;
-}
-
-.app-shell [class*="border-amber-"],
-.app-shell [class*="border-yellow-"] {
-  border-color: rgba(253, 224, 171, 0.32) !important;
-}
-
-.app-shell [class*="focus:border-amber-"]:focus,
-.app-shell [class*="focus:border-sky-"]:focus,
-.app-shell [class*="focus:border-emerald-"]:focus {
-  border-color: rgba(253, 224, 171, 0.55) !important;
-}
-
-.app-shell [class*="accent-amber-"],
-.app-shell [class*="accent-teal-"] {
-  accent-color: #c4b5fd;
+    radial-gradient(circle at 8% 18%, rgba(255, 255, 255, 0.55) 0 1px, transparent 1.5px),
+    radial-gradient(circle at 72% 26%, rgba(253, 224, 171, 0.45) 0 1px, transparent 1.5px);
+  background-size: 320px 320px, 380px 380px;
+  opacity: 0.14;
 }
 
 .app-shell input[type=range] {
-  background: linear-gradient(90deg, rgba(125, 211, 252, 0.36), rgba(196, 181, 253, 0.45), rgba(253, 224, 171, 0.36)) !important;
+  background: rgba(148, 163, 184, 0.28);
 }
 
 @media (orientation: landscape) and (max-height: 560px) and (pointer: coarse) {

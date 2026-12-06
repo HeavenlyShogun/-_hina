@@ -1,52 +1,29 @@
 import React, { memo } from 'react';
-import AppHeader from '../components/AppHeader';
+import { ChevronDown, ListMusic, PlugZap } from 'lucide-react';
 import ControlPanel from '../components/ControlPanel';
+import DynamicTransport from '../components/DynamicTransport';
 import InstrumentSelector from '../components/InstrumentSelector';
 import MidiInputPanel from '../components/MidiInputPanel';
 import PianoKeys from '../components/PianoKeys';
-import DynamicTransport from '../components/DynamicTransport';
 import PlaylistManager from '../components/PlaylistManager';
-import PracticeHud from '../components/PracticeHud';
 
 const PianoRoom = memo(({
-  playHotkey,
-  setPlayHotkey,
   featuredScores,
-  scoreGroups,
-  isScoreLibraryLoading,
-  scoreLibraryError,
-  cloudStatus = 'idle',
-  onPlayFeaturedScore,
   activeKeys,
   accidentals,
   onKeyActivate,
   onKeyDeactivate,
   onToggleSharp,
   progressBarRef,
-  scoreKey,
   scoreTitle,
-  score,
   bpm = 90,
-  onJumpToSection,
-  workspaceSections,
   isBusy,
-  busyMessage,
-  isPlaybackActive = false,
   isPlaying = false,
   performanceMode = 'solo',
   onPerformanceModeChange,
-  instrumentConfig = { band: {}, orchestra: {} },
+  instrumentConfig = { band: {}, bandSlots: {} },
   onInstrumentConfigChange,
-  onImportOrchestraScore,
   midiInput,
-  practiceStats,
-  lastJudgement,
-  onResetPracticeStats,
-  playbackState,
-  onSeekToTime,
-  onDownloadTrack01,
-  onDownloadEsp32SongTxt,
-  isRenderingTrack = false,
   uiMode = 'normal',
   onPanelPointerDown,
   onSelectQueueItem,
@@ -54,88 +31,104 @@ const PianoRoom = memo(({
   currentQueueIndex = -1,
   playlist = {},
   onAddDefaultsToPlaylist,
-}) => (
-  <div id="main-screen" className="flex w-full scroll-mt-6 flex-col items-center">
-    <div data-ui-panel="true" onPointerDown={onPanelPointerDown} className="flex w-full justify-center">
-      <AppHeader
-        playHotkey={playHotkey}
-        setPlayHotkey={setPlayHotkey}
-        featuredScores={featuredScores}
-        scoreGroups={scoreGroups}
-        isScoreLibraryLoading={isScoreLibraryLoading}
-        scoreLibraryError={scoreLibraryError}
-        onPlayFeaturedScore={onPlayFeaturedScore}
-        scoreTitle={scoreTitle}
-        onJumpToSection={onJumpToSection}
-        workspaceSections={workspaceSections}
-        cloudStatus={cloudStatus}
-        isBusy={isBusy}
-        busyMessage={busyMessage}
-      />
-    </div>
-    <PianoKeys
-      activeKeys={activeKeys}
-      accidentals={accidentals}
-      onKeyActivate={onKeyActivate}
-      onKeyDeactivate={onKeyDeactivate}
-      onToggleSharp={onToggleSharp}
-      progressBarRef={progressBarRef}
-      uiMode={uiMode}
-      onPanelPointerDown={onPanelPointerDown}
-    />
-    <div id="rhythm-controls" className="relative z-20 mt-4 flex w-full max-w-6xl scroll-mt-6 flex-col gap-4 px-3 sm:mt-5 sm:px-4">
-      <PracticeHud
-        scoreKey={scoreKey}
-        scoreTitle={scoreTitle}
-        practiceStats={practiceStats}
-        lastJudgement={lastJudgement}
-        onResetStats={onResetPracticeStats}
-        playbackState={playbackState}
-        onSeekToTime={onSeekToTime}
+}) => {
+  const midiDeviceCount = Array.isArray(midiInput?.inputs) ? midiInput.inputs.length : 0;
+  const playlistCount = Array.isArray(playlist?.queue) ? playlist.queue.length : 0;
+
+  return (
+    <section
+      id="workspace-panel-stage"
+      role="tabpanel"
+      aria-labelledby="workspace-tab-stage"
+      className="flex w-full scroll-mt-6 flex-col items-center"
+    >
+      <PianoKeys
+        activeKeys={activeKeys}
+        accidentals={accidentals}
+        onKeyActivate={onKeyActivate}
+        onKeyDeactivate={onKeyDeactivate}
+        onToggleSharp={onToggleSharp}
+        progressBarRef={progressBarRef}
         uiMode={uiMode}
         onPanelPointerDown={onPanelPointerDown}
       />
-      <MidiInputPanel
-        midiInput={midiInput}
-        uiMode={uiMode}
-        onPanelPointerDown={onPanelPointerDown}
-      />
-      <DynamicTransport title={scoreTitle} queue={queue} currentIndex={currentQueueIndex} onSelectQueueItem={onSelectQueueItem} bpm={bpm} />
-      <div id="performance-setup" className="scroll-mt-6">
-        <InstrumentSelector
-          disabled={isBusy || isPlaying}
-          performanceMode={performanceMode}
-          onPerformanceModeChange={onPerformanceModeChange}
-          score={score}
-          instrumentConfig={instrumentConfig}
-          onInstrumentConfigChange={onInstrumentConfigChange}
-          onImportOrchestraScore={onImportOrchestraScore}
+
+      <div
+        id="rhythm-controls"
+        className="relative z-20 mt-4 flex w-full max-w-6xl scroll-mt-6 flex-col gap-4 px-3 sm:mt-5 sm:px-4"
+      >
+        <DynamicTransport
+          title={scoreTitle}
+          queue={queue}
+          currentIndex={currentQueueIndex}
+          onSelectQueueItem={onSelectQueueItem}
+          bpm={bpm}
+          onPanelPointerDown={onPanelPointerDown}
         />
+
+        <div id="performance-setup" className="scroll-mt-6" data-ui-panel="true" onPointerDown={onPanelPointerDown}>
+          <InstrumentSelector
+            disabled={isBusy || isPlaying}
+            performanceMode={performanceMode}
+            onPerformanceModeChange={onPerformanceModeChange}
+            instrumentConfig={instrumentConfig}
+            onInstrumentConfigChange={onInstrumentConfigChange}
+          />
+        </div>
+
+        <ControlPanel embedded uiMode={uiMode} onPanelPointerDown={onPanelPointerDown} />
+
+        <div className="grid gap-3 font-sans">
+          <details
+            data-ui-panel="true"
+            onPointerDown={onPanelPointerDown}
+            className="group rounded-2xl border border-slate-700/60 bg-[#0F172A]/68 backdrop-blur-md"
+          >
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-xs font-semibold text-slate-200 transition-colors hover:text-white">
+              <span className="inline-flex items-center gap-2">
+                <PlugZap size={15} className="text-emerald-300" />
+                <span>外接 MIDI 鍵盤</span>
+                <span className="text-slate-400 tabular-nums">
+                  · {midiDeviceCount > 0 ? `已偵測 ${midiDeviceCount} 台裝置` : '未連線'}
+                </span>
+              </span>
+              <ChevronDown size={15} className="text-slate-400 transition-transform group-open:rotate-180" />
+            </summary>
+            <div className="border-t border-slate-800/80 p-3 sm:p-4">
+              <MidiInputPanel
+                midiInput={midiInput}
+                uiMode={uiMode}
+                onPanelPointerDown={onPanelPointerDown}
+              />
+            </div>
+          </details>
+
+          <details
+            data-drawer="playlist"
+            data-ui-panel="true"
+            onPointerDown={onPanelPointerDown}
+            className="group rounded-2xl border border-slate-700/60 bg-[#0F172A]/68 backdrop-blur-md"
+          >
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-xs font-semibold text-slate-200 transition-colors hover:text-white">
+              <span className="inline-flex items-center gap-2">
+                <ListMusic size={15} className="text-amber-300" />
+                <span>我的歌單與排程</span>
+                <span className="text-slate-400 tabular-nums">· {playlistCount} 首排程</span>
+              </span>
+              <ChevronDown size={15} className="text-slate-400 transition-transform group-open:rotate-180" />
+            </summary>
+            <div className="border-t border-slate-800/80 p-3 sm:p-4">
+              <PlaylistManager
+                {...playlist}
+                featuredScores={featuredScores}
+                onAddDefaults={onAddDefaultsToPlaylist}
+              />
+            </div>
+          </details>
+        </div>
       </div>
-      <ControlPanel embedded compact uiMode={uiMode} onPanelPointerDown={onPanelPointerDown} />
-      <div className="flex flex-wrap items-center justify-center gap-3 self-center">
-        <button
-          type="button"
-          onClick={onDownloadTrack01}
-          disabled={isRenderingTrack}
-          className="rounded-2xl border border-cyan-200/35 bg-cyan-500/15 px-5 py-3 text-xs font-black tracking-[0.16em] text-cyan-50 transition hover:bg-cyan-400/25 disabled:cursor-wait disabled:opacity-60"
-        >
-          {isRenderingTrack ? 'Rendering TRACK01...' : 'Download TRACK01.WAV'}
-        </button>
-        <button
-          type="button"
-          onClick={onDownloadEsp32SongTxt}
-          className="rounded-2xl border border-emerald-200/35 bg-emerald-500/15 px-5 py-3 text-xs font-black tracking-[0.16em] text-emerald-50 transition hover:bg-emerald-400/25"
-        >
-          Download song.txt (ESP32)
-        </button>
-      </div>
-    </div>
-    <div className="mt-4 w-full max-w-6xl px-3 sm:px-4">
-      <PlaylistManager {...playlist} featuredScores={featuredScores} onAddDefaults={onAddDefaultsToPlaylist} />
-    </div>
-  </div>
-));
+    </section>
+  );
+});
 
 export default PianoRoom;
-

@@ -530,17 +530,17 @@ const SheetDisplay = memo(({
   }, [normalizedScore, syncPlayheadPosition]);
 
   return (
-    <div className="relative flex flex-col rounded-[40px] border border-white/5 bg-white/[0.02] p-6 shadow-2xl md:p-8">
+    <div className="relative flex flex-col rounded-2xl border border-slate-700/60 bg-[#0F172A]/72 p-5 font-sans backdrop-blur-md sm:p-6">
       <ScoreTopPlaylistBar playlist={playlist} />
       {showScoreActions ? (
-        <div className="mb-6 flex flex-col items-center justify-between gap-4 sm:flex-row">
-          <div className="flex w-full min-w-[200px] items-center gap-4 rounded-2xl border border-white/10 bg-black/40 px-5 py-3 focus-within:border-emerald-500/40 sm:flex-1">
-            <Edit3 size={18} className="text-emerald-400" />
+        <div className="mb-5 flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="flex min-w-[200px] flex-1 items-center gap-2.5 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 focus-within:border-sky-400">
+            <Edit3 size={16} className="shrink-0 text-sky-400" />
             <input
               value={scoreTitle}
               onChange={(event) => setScoreTitle(event.target.value)}
               list={SCORE_TITLE_DATALIST_ID}
-              className="flex-1 bg-transparent text-sm font-bold text-emerald-50 outline-none"
+              className="flex-1 bg-transparent text-sm font-semibold text-slate-100 outline-none"
               placeholder="輸入譜面名稱..."
             />
             <datalist id={SCORE_TITLE_DATALIST_ID}>
@@ -549,68 +549,63 @@ const SheetDisplay = memo(({
               ))}
             </datalist>
           </div>
-          <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-            <input type="file" accept=".txt,.json,.musicxml,.xml,.mid,.midi" multiple className="hidden" ref={fileInputRef} onChange={onImport} />
-            <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center justify-center rounded-2xl border border-white/5 bg-white/5 p-3 text-emerald-400 transition-all hover:bg-white/10" title="匯入譜面">
-              <FolderOpen size={18} />
+          <div className="flex flex-wrap items-center gap-2">
+            <input type="file" accept=".json,.mid,.midi,.musicxml,.xml,.mxl" multiple className="hidden" ref={fileInputRef} onChange={onImport} />
+            <button type="button" onClick={() => fileInputRef.current?.click()} className="flex h-10 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 px-3 text-slate-200 transition-colors hover:border-slate-500 hover:bg-slate-800" title="快速匯入 JSON / MIDI 譜面">
+              <FolderOpen size={16} />
             </button>
             {onLoadJsonDemo ? (
-              <button type="button" onClick={onLoadJsonDemo} className="flex items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 px-4 py-3 text-[11px] font-black tracking-widest text-sky-300 transition-all hover:bg-sky-500/20" title="載入 JSON demo">
+              <button type="button" onClick={onLoadJsonDemo} className="flex h-10 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 px-3 text-xs font-semibold text-sky-200 transition-colors hover:border-sky-400/50" title="載入 JSON 範例">
                 JSON 範例
               </button>
             ) : null}
-            <div className="flex min-w-[9.5rem] flex-1 overflow-hidden rounded-2xl border border-white/5 bg-white/5 sm:flex-none">
+            <div className="flex h-10 overflow-hidden rounded-xl border border-slate-700 bg-slate-900">
               <select
                 value={exportFormat}
                 onChange={(event) => setExportFormat(event.target.value)}
-                className="min-w-0 flex-1 bg-slate-950/70 px-3 text-[11px] font-black uppercase tracking-[0.14em] text-emerald-50 outline-none"
-                title="Export file type"
+                className="bg-slate-950 px-2.5 text-xs font-semibold uppercase text-slate-200 outline-none"
+                title="選擇匯出格式"
               >
-                <option value="json">JSON</option>
                 <option value="midi">MIDI</option>
-                <option value="source">Source</option>
+                <option value="json">JSON</option>
               </select>
-              <button type="button" onClick={() => onExport?.(exportFormat)} className="flex items-center justify-center border-l border-white/10 px-3 py-3 text-emerald-400 transition-all hover:bg-white/10" title="Export score">
-                {exportFormat === 'midi' ? <Music2 size={18} /> : exportFormat === 'json' ? <FileJson size={18} /> : <Download size={18} />}
+              <button type="button" onClick={() => onExport?.(exportFormat)} className="flex items-center justify-center border-l border-slate-700 px-3 text-sky-300 transition-colors hover:bg-slate-800" title="匯出譜面">
+                {exportFormat === 'midi' ? <Music2 size={16} /> : exportFormat === 'json' ? <FileJson size={16} /> : <Download size={16} />}
               </button>
             </div>
-            <button type="button" onClick={() => onExport?.('json')} className="hidden" title="下載 JSON">
-              <FileJson size={18} />
-            </button>
-            <button type="button" onClick={() => onExport?.('midi')} className="hidden" title="下載 MIDI">
-              <Music2 size={18} />
-            </button>
-            <button type="button" onClick={() => onExport?.('source')} className="hidden" title="下載原始譜面">
-              <Download size={18} />
-            </button>
-            <button type="button" onClick={cloudStatus === 'ready' ? onSave : onConnectCloud} disabled={isSaving || cloudStatus === 'loading'} className="ml-1 flex flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600/80 px-6 py-3 text-xs font-black text-white shadow-lg transition-all hover:bg-emerald-600 disabled:opacity-60 sm:ml-2 sm:flex-none">
-              <UploadCloud size={16} />
-              {cloudStatus === 'ready' ? (isSaving ? '儲存中' : '存入雲端') : (cloudStatus === 'loading' ? '連線中' : '連線雲端')}
+            <button
+              type="button"
+              onClick={cloudStatus === 'ready' ? onSave : onConnectCloud}
+              disabled={isSaving || cloudStatus === 'loading'}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 text-xs font-bold text-slate-950 transition-colors hover:bg-emerald-400 disabled:opacity-60"
+            >
+              <UploadCloud size={15} />
+              <span>{cloudStatus === 'ready' ? (isSaving ? '儲存中...' : '存入雲端') : '登入儲存'}</span>
             </button>
             <button
               type="button"
               onClick={cloudStatus === 'ready' ? onShare : onConnectCloud}
               disabled={isSharing || cloudStatus === 'loading'}
-              className="flex flex-1 items-center justify-center gap-2 rounded-2xl border border-amber-300/25 bg-amber-500/12 px-5 py-3 text-xs font-black text-amber-100 shadow-lg transition-all hover:bg-amber-500/20 disabled:opacity-60 sm:flex-none"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 text-xs font-semibold text-amber-100 transition-colors hover:bg-amber-500/25 disabled:opacity-60"
               title={shareUrl || '生成分享連結'}
             >
-              <Share2 size={16} />
-              {cloudStatus === 'ready' ? (isSharing ? '生成中' : '分享') : '連線'}
+              <Share2 size={15} />
+              <span>{cloudStatus === 'ready' ? (isSharing ? '生成中...' : '分享') : '分享'}</span>
             </button>
-            <button type="button" onClick={onReset} className="flex items-center justify-center rounded-2xl border border-rose-500/20 bg-rose-500/10 p-3 text-rose-400 transition-all hover:bg-rose-500/20" title="重設譜面">
-              <RotateCcw size={18} />
+            <button type="button" onClick={onReset} className="flex h-10 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 px-3 text-rose-300 transition-colors hover:border-rose-400/50 hover:bg-rose-500/15" title="重設譜面">
+              <RotateCcw size={16} />
             </button>
           </div>
         </div>
       ) : null}
 
       {showScoreActions && cloudStatus === 'ready' ? (
-        <div className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-white/8 bg-black/25 px-4 py-3 text-[11px] font-bold text-white/55">
-          <span className="text-emerald-200">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2 text-xs text-slate-400">
+          <span className="font-medium text-emerald-300">
             {autoSyncStatus === 'pending'
               ? '雲端同步排程中'
               : autoSyncStatus === 'syncing'
-                ? '雲端同步中'
+                ? '雲端同步中...'
                 : autoSyncStatus === 'synced'
                   ? '雲端已同步'
                   : autoSyncStatus === 'error'
@@ -618,7 +613,7 @@ const SheetDisplay = memo(({
                     : '雲端自動同步待命'}
           </span>
           {shareUrl ? (
-            <span className="min-w-0 truncate text-amber-100/80">
+            <span className="min-w-0 truncate text-amber-200">
               分享連結：{shareUrl}
             </span>
           ) : null}
@@ -890,35 +885,7 @@ const SheetDisplay = memo(({
             </div>
           ) : null}
 
-          <div className="rounded-[24px] border border-emerald-400/12 bg-emerald-500/[0.045] p-4">
-            <div className="mb-3 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.24em] text-emerald-200/60">
-              <BookOpen size={14} />
-              譜面摘要
-            </div>
-            <div className="grid gap-3 text-xs text-emerald-50/72 md:grid-cols-[1fr_1.1fr_1fr]">
-              <div className="rounded-2xl border border-white/10 bg-black/20 p-3">
-                <div className="mb-2 flex items-center gap-2 font-bold text-emerald-100">
-                  <Edit3 size={14} />
-                  讀取格式
-                </div>
-                <p className="leading-relaxed">目前只讀取壓縮 JSON/Slim JSON。MIDI、MusicXML、MXL 需先經轉換區產生 JSON。</p>
-              </div>
-              <div className="rounded-2xl border border-white/10 bg-black/20 p-3 font-mono text-[11px] leading-6 text-emerald-50/80">
-                <div>transport: bpm / timeSig / resolution</div>
-                <div>playback: tone / key / mode / reverb</div>
-                <div>tracks: startTick / durationTicks / midi</div>
-              </div>
-              <div className="rounded-2xl border border-white/10 bg-black/20 p-3">
-                <div className="mb-2 flex items-center gap-2 font-bold text-emerald-100">
-                  <Music2 size={14} />
-                  播放檢查
-                </div>
-                <p className="leading-relaxed">大型 JSON 以摘要顯示並保持唯讀；使用鍵盤區播放、暫停、從頭開始與拖曳時間軸檢查結果。</p>
-              </div>
-            </div>
-          </div>
-
-          <textarea value={scoreEditorValue} onChange={(event) => setScore(event.target.value)} readOnly spellCheck={false} className="custom-scrollbar flex-1 min-h-[320px] rounded-3xl border border-white/5 bg-black/55 p-5 font-mono text-[13px] leading-7 text-emerald-50/78 shadow-inner outline-none focus:border-emerald-500/20 md:min-h-[380px] md:p-6" />
+          <textarea value={scoreEditorValue} onChange={(event) => setScore(event.target.value)} readOnly spellCheck={false} className="custom-scrollbar min-h-[280px] w-full flex-1 rounded-2xl border border-slate-800 bg-slate-950/80 p-4 font-mono text-xs leading-6 text-slate-200 outline-none focus:border-sky-400/50 md:min-h-[340px] md:p-5" />
         </div>
       ) : null}
     </div>

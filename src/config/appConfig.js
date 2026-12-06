@@ -1,3 +1,5 @@
+import firebaseAppletConfig from '../../firebase-applet-config.json' with { type: 'json' };
+
 const env = import.meta.env ?? {};
 
 export const appId =
@@ -15,21 +17,7 @@ export const initialAuthToken =
     ? globalThis.__initial_auth_token
     : null;
 
-export const appCheckSiteKey =
-  typeof globalThis.__app_check_site_key !== 'undefined'
-    ? globalThis.__app_check_site_key
-    : env.VITE_FIREBASE_APPCHECK_SITE_KEY || '';
-
-export const FIREBASE_REQUIRED_FIELDS = Object.freeze([
-  'apiKey',
-  'authDomain',
-  'projectId',
-  'storageBucket',
-  'messagingSenderId',
-  'appId',
-]);
-
-const ENGLISH_PLACEHOLDER_PATTERN = /^(?:your[_-]|<[^>]+>|placeholder|example|sample[_-]|demo[_-]|todo|changeme|replace[_-]?me|insert[_-]?here|xxx)/iu;
+const ENGLISH_PLACEHOLDER_PATTERN = /^(?:your[_-]|<[^>]+>|placeholder|example|sample[_-]|demo[_-]|todo|changeme|replace[_-]?me|insert[_-]?here|xxx|remixed-project-id)/iu;
 const CHINESE_PLACEHOLDER_PATTERN = /(?:這裡|請貼|請填|填入|貼上|你的|範例|測試用|待補|預設值|請輸入|替換)/u;
 
 export function isPlaceholderFirebaseValue(value) {
@@ -44,6 +32,24 @@ export function isPlaceholderFirebaseValue(value) {
   return false;
 }
 
+const rawAppCheckSiteKey =
+  typeof globalThis.__app_check_site_key !== 'undefined'
+    ? globalThis.__app_check_site_key
+    : env.VITE_FIREBASE_APPCHECK_SITE_KEY || firebaseAppletConfig?.recaptchaSiteKey || '';
+
+export const appCheckSiteKey = isPlaceholderFirebaseValue(rawAppCheckSiteKey)
+  ? ''
+  : String(rawAppCheckSiteKey).trim();
+
+export const FIREBASE_REQUIRED_FIELDS = Object.freeze([
+  'apiKey',
+  'authDomain',
+  'projectId',
+  'storageBucket',
+  'messagingSenderId',
+  'appId',
+]);
+
 function readFirebaseConfigFromFields(envMap = env) {
   const safeEnv = envMap && typeof envMap === 'object' ? envMap : {};
   const fieldMap = {
@@ -54,10 +60,17 @@ function readFirebaseConfigFromFields(envMap = env) {
     messagingSenderId:
       safeEnv.VITE_FIREBASE_MESSAGING_SENDER_ID || safeEnv.VITE_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
     appId: safeEnv.VITE_FIREBASE_APP_ID || safeEnv.VITE_PUBLIC_FIREBASE_APP_ID,
+    firestoreDatabaseId:
+      safeEnv.VITE_FIREBASE_DATABASE_ID || safeEnv.VITE_PUBLIC_FIREBASE_DATABASE_ID || undefined,
   };
 
-  const hasAnyValue = Object.values(fieldMap).some((val) => String(val ?? '').trim().length > 0);
-  return hasAnyValue ? fieldMap : null;
+  const hasAnyValue = FIREBASE_REQUIRED_FIELDS.some((key) => String(fieldMap[key] ?? '').trim().length > 0);
+  if (!hasAnyValue) return null;
+
+  if (!fieldMap.firestoreDatabaseId) {
+    delete fieldMap.firestoreDatabaseId;
+  }
+  return fieldMap;
 }
 
 function inspectFirebaseConfigCandidate(candidate) {
@@ -86,6 +99,14 @@ function inspectFirebaseConfigCandidate(candidate) {
   };
 }
 
+function getProvisionedAppletConfig() {
+  if (!firebaseAppletConfig || typeof firebaseAppletConfig !== 'object') {
+    return null;
+  }
+  const inspection = inspectFirebaseConfigCandidate(firebaseAppletConfig);
+  return inspection.valid ? firebaseAppletConfig : null;
+}
+
 export function validateFirebaseConfig(source = firebaseConfigSource, envMap = env) {
   let candidate = null;
 
@@ -93,21 +114,26 @@ export function validateFirebaseConfig(source = firebaseConfigSource, envMap = e
     if (typeof source === 'object' && !Array.isArray(source)) {
       candidate = source;
     } else if (typeof source === 'string') {
-      try {
-        const parsed = JSON.parse(source);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      const trimmedSource = source.trim();
+      if (!trimmedSource.startsWith('{') && isPlaceholderFirebaseValue(trimmedSource)) {
+        candidate = null;
+      } else {
+        try {
+          const parsed = JSON.parse(trimmedSource);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return {
+              config: null,
+              error: 'VITE_FIREBASE_CONFIG 必須是 JSON 物件格式。',
+            };
+          }
+          candidate = parsed;
+        } catch (error) {
+          console.warn('Firebase Init Error', error);
           return {
             config: null,
-            error: 'VITE_FIREBASE_CONFIG 必須是 JSON 物件格式。',
+            error: 'VITE_FIREBASE_CONFIG 不是合法 JSON。請確認內容是單行 JSON，且欄位名稱與字串值都使用雙引號。',
           };
         }
-        candidate = parsed;
-      } catch (error) {
-        console.warn('Firebase Init Error', error);
-        return {
-          config: null,
-          error: 'VITE_FIREBASE_CONFIG 不是合法 JSON。請確認內容是單行 JSON，且欄位名稱與字串值都使用雙引號。',
-        };
       }
     }
   }
@@ -164,10 +190,24 @@ export function validateFirebaseConfig(source = firebaseConfigSource, envMap = e
   };
 }
 
+function resolveRuntimeFirebaseValidation() {
+  const envResult = validateFirebaseConfig();
+  if (envResult.config) {
+    return envResult;
+  }
+
+  const appletConfig = getProvisionedAppletConfig();
+  if (appletConfig) {
+    return { config: appletConfig, error: null };
+  }
+
+  return envResult;
+}
+
 export function getFirebaseConfig() {
-  return validateFirebaseConfig().config;
+  return resolveRuntimeFirebaseValidation().config;
 }
 
 export function getFirebaseConfigError() {
-  return validateFirebaseConfig().error;
+  return resolveRuntimeFirebaseValidation().error;
 }

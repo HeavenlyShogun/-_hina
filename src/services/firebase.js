@@ -9,14 +9,43 @@ import {
 
 let firebaseContextPromise;
 export const SCORE_COMPILER_VERSION = 'wind-poetry-score-compiler@2';
-const SCORE_LIST_LIMIT = 40;
+const SCORE_LIST_LIMIT = 200;
 const FIRESTORE_SCORE_SAFE_BYTES = 850 * 1024;
 const FIRESTORE_SCORE_STORAGE_THRESHOLD_BYTES = 500 * 1024;
 export const MAX_STORAGE_DOWNLOAD_BYTES = 20 * 1024 * 1024;
 const DEFAULT_STORAGE_FETCH_TIMEOUT_MS = 15000;
 const RECENT_LOGIN_MAX_AGE_MS = 5 * 60 * 1000;
 const SCORE_STORAGE_CONTENT_TYPE = 'application/json; charset=utf-8';
-const FIREBASE_PERMISSION_DEBUG_HINT = '請確認 Firebase Console 中的 Authentication 已啟用「匿名登入 (Anonymous)」，且 firestore.rules 已正確部署。';
+export const OperationType = Object.freeze({
+  CREATE: 'create',
+  UPDATE: 'update',
+  DELETE: 'delete',
+  LIST: 'list',
+  GET: 'get',
+  WRITE: 'write',
+});
+
+export function handleFirestoreError(error, operationType, path, authInstance = null) {
+  const currentUser = authInstance?.currentUser ?? null;
+  const errInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: currentUser?.uid ?? null,
+      email: currentUser?.email ?? null,
+      emailVerified: currentUser?.emailVerified ?? null,
+      isAnonymous: currentUser?.isAnonymous ?? null,
+      tenantId: currentUser?.tenantId ?? null,
+      providerInfo: currentUser?.providerData?.map((provider) => ({
+        providerId: provider.providerId,
+        email: provider.email,
+      })) ?? [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  return errInfo;
+}
 
 export function isFirebasePermissionError(error = {}) {
   const code = String(error?.code ?? '');
@@ -30,7 +59,7 @@ export function isFirebasePermissionError(error = {}) {
 
 export function logFirebasePermissionDebugHint(error) {
   if (isFirebasePermissionError(error)) {
-    console.warn(FIREBASE_PERMISSION_DEBUG_HINT);
+    console.warn('Firestore 權限提示：請確認已使用 Google 帳號登入且 firestore.rules 已正確部署。');
   }
 }
 
@@ -87,12 +116,12 @@ async function createFirebaseContext() {
     { initializeApp, getApps, getApp },
     {
       getAuth,
-      signInAnonymously,
       onAuthStateChanged,
       signInWithCustomToken,
       GoogleAuthProvider,
       linkWithPopup,
       signInWithPopup,
+      signOut,
       reauthenticateWithPopup,
       deleteUser,
     },
@@ -105,6 +134,7 @@ async function createFirebaseContext() {
       deleteDoc,
       doc,
       getDoc,
+      getDocFromServer,
       getDocs,
       setDoc,
       writeBatch,
@@ -143,15 +173,23 @@ async function createFirebaseContext() {
   }
 
   const auth = getAuth(app);
+  const databaseId = firebaseConfig.firestoreDatabaseId || undefined;
   let db;
   try {
-    db = initializeFirestore(app, {
-      localCache: persistentLocalCache(),
-    });
-  } catch (error) {
-    db = getFirestore(app);
-    console.warn('Firestore persistent cache fallback to default memory cache.', error);
+    db = databaseId
+      ? initializeFirestore(app, { localCache: persistentLocalCache() }, databaseId)
+      : initializeFirestore(app, { localCache: persistentLocalCache() });
+  } catch {
+    db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
   }
+
+  // Non-blocking connection validation to surface offline/misconfigured Firestore early
+  void getDocFromServer(doc(db, 'test', 'connection')).catch((error) => {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.', error.message);
+    }
+  });
+
   const storage = getStorage(app);
 
   return {
@@ -164,16 +202,17 @@ async function createFirebaseContext() {
     deleteDoc,
     doc,
     getDoc,
+    getDocFromServer,
     getDocs,
     setDoc,
     writeBatch,
     serverTimestamp,
     onAuthStateChanged,
-    signInAnonymously,
     signInWithCustomToken,
     GoogleAuthProvider,
     linkWithPopup,
     signInWithPopup,
+    signOut,
     reauthenticateWithPopup,
     deleteUser,
     query,
@@ -204,11 +243,11 @@ export async function connectFirebaseAuth(onUserChange) {
   const waitForInitialAuthState = new Promise((resolve, reject) => {
     let isInitialState = true;
     authUnsubscribe = ctx.onAuthStateChanged(ctx.auth, (nextUser) => {
-      resolvedUser = nextUser;
-      onUserChange?.(nextUser);
+      resolvedUser = nextUser ?? null;
+      onUserChange?.(resolvedUser);
       if (isInitialState) {
         isInitialState = false;
-        resolve(nextUser);
+        resolve(resolvedUser);
       }
     }, (error) => {
       if (isInitialState) {
@@ -221,18 +260,12 @@ export async function connectFirebaseAuth(onUserChange) {
   try {
     const existingUser = await waitForInitialAuthState;
 
-    if (initialAuthToken) {
+    if (initialAuthToken && !existingUser) {
       const credential = await ctx.signInWithCustomToken(ctx.auth, initialAuthToken);
-      resolvedUser = credential.user ?? resolvedUser;
-    } else if (!existingUser) {
-      const credential = await ctx.signInAnonymously(ctx.auth);
       resolvedUser = credential.user ?? resolvedUser;
     }
 
-    const user = resolvedUser ?? ctx.auth.currentUser;
-    if (!user?.uid) {
-      throw new Error('Firebase Auth 已連線，但未取得有效的使用者 UID。');
-    }
+    const user = resolvedUser ?? ctx.auth.currentUser ?? null;
     onUserChange?.(user);
     resolvedUser = user;
   } catch (error) {
@@ -242,7 +275,28 @@ export async function connectFirebaseAuth(onUserChange) {
     throw error;
   }
 
-  return { ctx, user: resolvedUser ?? ctx.auth.currentUser, unsubscribe: authUnsubscribe };
+  return { ctx, user: resolvedUser ?? ctx.auth.currentUser ?? null, unsubscribe: authUnsubscribe };
+}
+
+export async function signInWithGoogle(ctx) {
+  if (!ctx?.GoogleAuthProvider || typeof ctx?.signInWithPopup !== 'function') {
+    throw new Error('Google 登入模組尚未初始化。');
+  }
+  const provider = new ctx.GoogleAuthProvider();
+  provider.setCustomParameters?.({ prompt: 'select_account' });
+  try {
+    const credential = await ctx.signInWithPopup(ctx.auth, provider);
+    return credential.user ?? ctx.auth?.currentUser ?? null;
+  } catch (error) {
+    throw normalizeGoogleAuthError(error);
+  }
+}
+
+export async function signOutFirebase(ctx) {
+  if (!ctx?.auth || typeof ctx?.signOut !== 'function') {
+    return;
+  }
+  await ctx.signOut(ctx.auth);
 }
 
 function scoreCollection(ctx, uid) {
@@ -386,9 +440,62 @@ function buildUniqueUploadId(baseId, index = 0) {
   return `${safeBase}-${suffix}`;
 }
 
-function createUploadPayload(file, index) {
+function clampOptionalNumber(value, min, max, fallback = null) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, num));
+}
+
+function clampOptionalString(value, maxLen, fallback = null) {
+  if (value === undefined || value === null) return fallback;
+  const str = Array.isArray(value)
+    ? value.map((item) => String(item ?? '').trim()).filter(Boolean).join('+')
+    : String(value).trim();
+  if (!str) return fallback;
+  return str.slice(0, maxLen);
+}
+
+function stripUndefinedFields(record) {
+  const cleaned = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (value !== undefined) {
+      cleaned[key] = value;
+    }
+  }
+  return cleaned;
+}
+
+function compactJsonRawText(rawText, content, sourceType) {
+  if (sourceType !== SCORE_SOURCE_TYPES.JSON) {
+    return rawText ?? '';
+  }
+
+  if (content && typeof content === 'object') {
+    try {
+      return JSON.stringify(content);
+    } catch {
+      // Fall through to rawText compaction
+    }
+  }
+
+  if (typeof rawText === 'string' && rawText.trim()) {
+    try {
+      return JSON.stringify(JSON.parse(rawText));
+    } catch {
+      return rawText;
+    }
+  }
+
+  return serializeScoreContent(content, sourceType);
+}
+
+function createUploadPayload(file, index, { preserveId = false } = {}) {
   const payload = file?.payload ?? {};
-  const uploadId = buildUniqueUploadId(resolvePayloadStorageId(payload, file?.title), index);
+  const baseId = resolvePayloadStorageId(payload, file?.title);
+  const uploadId = preserveId && baseId
+    ? baseId.replace(/[\\/]+/g, '-').slice(0, 120)
+    : buildUniqueUploadId(baseId, index);
 
   return {
     ...file,
@@ -417,34 +524,58 @@ function createUploadPayload(file, index) {
 }
 
 async function createScoreDocumentData(ctx, uid, title, payload) {
-  const resolvedId = resolvePayloadStorageId(payload, title);
+  const safeTitle = clampOptionalString(title, 120, DEFAULT_SCORE_NAME);
+  const resolvedId = resolvePayloadStorageId(payload, safeTitle).replace(/[\\/]+/g, '-').slice(0, 120);
   const normalized = createScoreDocument({
     ...payload,
     id: resolvedId,
-    title,
+    title: safeTitle,
   });
-  const storedRawText = normalized.rawText || (
-    normalized.sourceType === SCORE_SOURCE_TYPES.JSON
-      ? serializeScoreContent(normalized.content, normalized.sourceType)
-      : normalized.rawText
-  );
+  const storedRawText = compactJsonRawText(normalized.rawText, normalized.content, normalized.sourceType);
 
-  const ref = scoreDoc(ctx, uid, normalized.id || title);
+  const ref = scoreDoc(ctx, uid, normalized.id || safeTitle);
   const existingSnapshot = await ctx.getDoc(ref);
   const existingData = existingSnapshot.exists() ? existingSnapshot.data() : null;
   const existingCreatedAt = existingData?.createdAt ?? null;
   const previousStoragePath = existingData?.contentStorage?.path ?? null;
 
+  const sanitizedDocumentData = stripUndefinedFields({
+    ...normalized,
+    id: normalized.id || safeTitle,
+    title: safeTitle,
+    ownerUid: uid,
+    bpm: clampOptionalNumber(normalized.bpm, 20, 300, 90),
+    timeSigNum: clampOptionalNumber(normalized.timeSigNum, 1, 16, 4),
+    timeSigDen: clampOptionalNumber(normalized.timeSigDen, 1, 32, 4),
+    charResolution: clampOptionalNumber(normalized.charResolution, 1, 64, 4),
+    globalKeyOffset: clampOptionalNumber(normalized.globalKeyOffset, -24, 24, 0),
+    vol: clampOptionalNumber(normalized.vol, 0, 2, undefined),
+    resolution: clampOptionalNumber(normalized.resolution, 1, 9600, undefined),
+    articulationRatio: clampOptionalNumber(normalized.articulationRatio, 0, 4, undefined),
+    tone: clampOptionalString(normalized.tone, 64, 'piano'),
+    scaleMode: clampOptionalString(normalized.scaleMode, 32, 'major'),
+    sourceType: clampOptionalString(normalized.sourceType, 32, SCORE_SOURCE_TYPES.JSON),
+    sourceFormat: clampOptionalString(normalized.sourceFormat, 64, null),
+    storageFormat: clampOptionalString(normalized.storageFormat, 64, null),
+    version: clampOptionalString(normalized.version, 32, null),
+    playbackMode: clampOptionalString(normalized.playbackMode, 32, null),
+    referenceNotes: clampOptionalString(normalized.referenceNotes, 4000, ''),
+    reverb: Boolean(normalized.reverb),
+    accidentals: normalized.accidentals && typeof normalized.accidentals === 'object' && !Array.isArray(normalized.accidentals)
+      ? normalized.accidentals
+      : {},
+    instrumentConfig: normalized.instrumentConfig && typeof normalized.instrumentConfig === 'object' && !Array.isArray(normalized.instrumentConfig)
+      ? normalized.instrumentConfig
+      : undefined,
+    rawText: storedRawText,
+    content: storedRawText,
+    compilerVersion: SCORE_COMPILER_VERSION,
+    createdAt: existingCreatedAt ?? ctx.serverTimestamp(),
+    updatedAt: ctx.serverTimestamp(),
+  });
+
   return {
-    documentData: {
-      ...normalized,
-      ownerUid: uid,
-      rawText: storedRawText,
-      content: storedRawText,
-      compilerVersion: SCORE_COMPILER_VERSION,
-      createdAt: existingCreatedAt ?? ctx.serverTimestamp(),
-      updatedAt: ctx.serverTimestamp(),
-    },
+    documentData: sanitizedDocumentData,
     previousStoragePath,
   };
 }
@@ -535,12 +666,23 @@ async function prepareStoredScoreDocument(ctx, uid, title, data) {
   let uploadedStoragePath = null;
 
   if (fullDocumentBytes > FIRESTORE_SCORE_STORAGE_THRESHOLD_BYTES) {
-    const storageInfo = await uploadScoreRawTextToStorage(ctx, uid, documentData);
-    uploadedStoragePath = storageInfo.path;
-    const storedContent = createStoredContentStub(documentData, storageInfo);
-    storedDocumentData.rawText = storedContent;
-    storedDocumentData.content = storedContent;
-    storedDocumentData.contentStorage = storageInfo;
+    try {
+      const storageInfo = await uploadScoreRawTextToStorage(ctx, uid, documentData);
+      uploadedStoragePath = storageInfo.path;
+      const storedContent = createStoredContentStub(documentData, storageInfo);
+      storedDocumentData.rawText = storedContent;
+      storedDocumentData.content = storedContent;
+      storedDocumentData.contentStorage = storageInfo;
+    } catch (storageError) {
+      if (fullDocumentBytes <= FIRESTORE_SCORE_SAFE_BYTES) {
+        console.warn('Firebase Storage unavailable; saving directly in Firestore within safe size limit.', storageError);
+      } else {
+        throw new Error(
+          `譜面資料約 ${Math.round(fullDocumentBytes / 1024)} KB，超過 Firestore 單文件上限；建議直接使用本機匯出 MIDI 或 ESP32 song.txt。`,
+          { cause: storageError },
+        );
+      }
+    }
   }
 
   assertCloudScoreSize(storedDocumentData);
@@ -1256,12 +1398,60 @@ export async function deleteScoresInBatches(ctx, uid, scoreIds = [], options = {
   };
 }
 
-export function uploadScores(ctx, uid, files) {
-  return Promise.all(
-    files
-      .map((file, index) => createUploadPayload(file, index))
-      .map((file) => saveScore(ctx, uid, file.title, file.payload)),
-  );
+export async function uploadScores(ctx, uid, files, options = {}) {
+  const {
+    preserveId = false,
+    concurrency = 3,
+    onProgress = null,
+    continueOnError = false,
+  } = options;
+
+  const prepared = files.map((file, index) => createUploadPayload(file, index, { preserveId }));
+
+  if (!onProgress && !continueOnError && prepared.length <= 5) {
+    return Promise.all(
+      prepared.map((file) => saveScore(ctx, uid, file.title, file.payload)),
+    );
+  }
+
+  const safeConcurrency = Math.max(1, Math.min(5, Number(concurrency) || 3));
+  const results = [];
+  const errors = [];
+  let completed = 0;
+
+  for (let offset = 0; offset < prepared.length; offset += safeConcurrency) {
+    const slice = prepared.slice(offset, offset + safeConcurrency);
+    await Promise.all(
+      slice.map(async (file) => {
+        try {
+          const savedId = await saveScore(ctx, uid, file.title, file.payload);
+          results.push(savedId);
+        } catch (error) {
+          if (!continueOnError) {
+            throw error;
+          }
+          errors.push({ title: file.title, error });
+        } finally {
+          completed += 1;
+          onProgress?.({
+            completed,
+            total: prepared.length,
+            succeeded: results.length,
+            failed: errors.length,
+            currentTitle: file.title,
+          });
+        }
+      }),
+    );
+  }
+
+  return {
+    total: prepared.length,
+    succeeded: results.length,
+    failed: errors.length,
+    ids: results,
+    errors,
+  };
 }
 
 async function collectAnonymousScoresForMigration(ctx, uid) {
@@ -1475,12 +1665,17 @@ export async function executeAnonymousScoreMigration(ctx, sourceAnonymousUid, ta
 function normalizeGoogleAuthError(error) {
   const code = String(error?.code ?? '');
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-    const wrapped = new Error('已取消 Google 登入視窗，原本的匿名雲端曲庫仍完整保留。');
+    const wrapped = new Error('已取消 Google 登入視窗，本機譜面與演奏狀態不受影響。');
     wrapped.code = code;
     return wrapped;
   }
   if (code === 'auth/popup-blocked') {
     const wrapped = new Error('瀏覽器阻擋了 Google 登入彈跳視窗，請允許彈跳視窗後再試一次。');
+    wrapped.code = code;
+    return wrapped;
+  }
+  if (code === 'auth/unauthorized-domain') {
+    const wrapped = new Error('目前網域尚未加入 Firebase Auth 授權網域清單，本機匯入與匯出仍可正常使用。');
     wrapped.code = code;
     return wrapped;
   }

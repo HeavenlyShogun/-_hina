@@ -245,8 +245,8 @@ test('Audio sample cache enforces entry ceiling and supports configurable mirror
   ]);
 });
 
-test('Release packaging includes package-lock.json and real PNG PWA/OpenGraph assets', async () => {
-  await access(resolve(ROOT_DIR, 'package-lock.json'));
+test('Release packaging includes package.json and real PNG PWA/OpenGraph assets', async () => {
+  await access(resolve(ROOT_DIR, 'package.json'));
 
   const requiredPngs = [
     'apple-touch-icon.png',

@@ -1,0 +1,124 @@
+{
+  "entities": {
+    "ScoreDocument": {
+      "title": "ScoreDocument",
+      "description": "Full musical score payload stored per authenticated owner or published publicly.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 300 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ownerUid": { "type": "string", "maxLength": 160 },
+        "content": { "type": "string" },
+        "rawText": { "type": "string" },
+        "bpm": { "type": "number" },
+        "timeSigNum": { "type": "number" },
+        "timeSigDen": { "type": "number" },
+        "charResolution": { "type": "number" },
+        "globalKeyOffset": { "type": "number" },
+        "vol": { "type": "number" },
+        "resolution": { "type": "number" },
+        "tone": { "type": "string", "maxLength": 64 },
+        "scaleMode": { "type": "string", "maxLength": 32 },
+        "sourceType": { "type": "string", "maxLength": 32 },
+        "sourceFormat": { "type": "string", "maxLength": 64 },
+        "storageFormat": { "type": "string", "maxLength": 64 },
+        "version": { "type": "string", "maxLength": 32 },
+        "playbackMode": { "type": "string", "maxLength": 32 },
+        "compilerVersion": { "type": "string", "maxLength": 80 },
+        "referenceNotes": { "type": "string", "maxLength": 4000 },
+        "publicId": { "type": "string", "maxLength": 600 },
+        "publicStoragePath": { "type": "string", "maxLength": 600 },
+        "privateScoreId": { "type": "string", "maxLength": 300 },
+        "reverb": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "sharedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "ownerUid", "content", "updatedAt"]
+    },
+    "ScoreSummary": {
+      "title": "ScoreSummary",
+      "description": "Lightweight metadata summary used for bounded library listing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 300 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ownerUid": { "type": "string", "maxLength": 160 },
+        "contentLength": { "type": "number" },
+        "copiedCount": { "type": "number" },
+        "bpm": { "type": "number" },
+        "timeSigNum": { "type": "number" },
+        "timeSigDen": { "type": "number" },
+        "globalKeyOffset": { "type": "number" },
+        "scaleMode": { "type": "string", "maxLength": 32 },
+        "tone": { "type": "string", "maxLength": 64 },
+        "sourceType": { "type": "string", "maxLength": 32 },
+        "isPublic": { "type": "boolean" },
+        "publicId": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "sharedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "ownerUid", "contentLength", "updatedAt"]
+    },
+    "CopyLedgerEntry": {
+      "title": "CopyLedgerEntry",
+      "description": "Per-user idempotency ledger preventing duplicate copy counter increments on public scores.",
+      "type": "object",
+      "properties": {
+        "copiedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["copiedAt"]
+    },
+    "AccountDeletionLedger": {
+      "title": "AccountDeletionLedger",
+      "description": "Tracks staged deletion progress for owner account cleanup.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 160 },
+        "state": {
+          "type": "string",
+          "enum": [
+            "preflight",
+            "reauth_required",
+            "pending",
+            "deleting_firestore",
+            "deleting_storage",
+            "storage_cleanup_pending",
+            "deleting_auth",
+            "completed",
+            "failed"
+          ]
+        }
+      },
+      "required": ["uid", "state"]
+    }
+  },
+  "firestore": {
+    "/artifacts/{appId}/users/{uid}/scores/{scoreId}": {
+      "schema": { "$ref": "#/entities/ScoreDocument" },
+      "description": "Owner-private score documents."
+    },
+    "/artifacts/{appId}/users/{uid}/scoreSummaries/{summaryId}": {
+      "schema": { "$ref": "#/entities/ScoreSummary" },
+      "description": "Owner-private score summary records for fast bounded list queries."
+    },
+    "/artifacts/{appId}/users/{uid}/accountDeletions/{deletionId}": {
+      "schema": { "$ref": "#/entities/AccountDeletionLedger" },
+      "description": "Owner-private staged account deletion ledger."
+    },
+    "/artifacts/{appId}/publicScores/{scoreId}": {
+      "schema": { "$ref": "#/entities/ScoreDocument" },
+      "description": "Publicly shared score payloads readable when isPublic is true."
+    },
+    "/artifacts/{appId}/publicScoreSummaries/{scoreId}": {
+      "schema": { "$ref": "#/entities/ScoreSummary" },
+      "description": "Publicly shared score summaries readable when isPublic is true."
+    },
+    "/artifacts/{appId}/publicScoreSummaries/{scoreId}/copies/{uid}": {
+      "schema": { "$ref": "#/entities/CopyLedgerEntry" },
+      "description": "Unique copy record per user ensuring at-most-once copy count increment."
+    }
+  }
+}

@@ -1,16 +1,19 @@
-import React, { memo, useCallback, useMemo, useRef, useState } from 'react';
-import { AudioLines, Drum, Guitar, Headphones, Music2, Piano, RotateCcw, Sparkles, Upload, Volume2, Waves, X } from 'lucide-react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
+import { AudioLines, Drum, Guitar, Headphones, Music2, Piano, RotateCcw, Sparkles, Volume2, Waves } from 'lucide-react';
 import { useAudioConfig } from '../contexts/AudioConfigContext';
 import {
-  AUDIO_ENGINE_MODES,
   AUDIO_SOURCE_CATEGORIES,
   SUPPORTED_TONES,
   getInstrumentDefinition,
   listAvailableInstruments,
 } from '../constants/instruments';
 import audioEngine from '../services/audioEngine';
-import { BAND_PRESETS, BAND_SLOT_FAMILIES, SOLO_PITCH_MODES } from '../utils/scoreModeFilter';
-import { getScoreTracks } from '../utils/scoreTracks';
+import {
+  BAND_FIXED_SLOT_COUNT,
+  BAND_PRESETS,
+  BAND_SLOT_FAMILIES,
+  SOLO_PITCH_MODES,
+} from '../utils/scoreModeFilter';
 
 const ICONS = {
   'audio-lines': AudioLines,
@@ -36,8 +39,7 @@ function normalizeToneList(tone) {
 
 const PERFORMANCE_MODES = [
   { id: 'solo', label: '獨奏 Solo' },
-  { id: 'band', label: '樂團 Band' },
-  { id: 'orchestra', label: '管弦樂團 Orchestra' },
+  { id: 'band', label: '樂團 Band (5 槽位)' },
 ];
 
 const BAND_PARTS = [
@@ -46,16 +48,15 @@ const BAND_PARTS = [
   { id: 'bass', label: 'Bass 低音貝斯', sampleSet: 'gm:electric_bass_pick', testNote: 'E2' },
   { id: 'drums', label: 'Drums 爵士鼓組', sampleSet: 'pearl-acoustic-drums', testNote: 'C2' },
 ];
-const BAND_SLOT_LABELS = ['Melody', 'Chords', 'Bass', 'Drums', 'Keys 2', 'Texture', 'Counterline', 'Accent', 'Pulse', 'Pad', 'Arp', 'Low Layer', 'High Layer', 'Percussion 2', 'Support', 'FX'];
+
+const FIXED_BAND_SLOT_LABELS = ['Slot 1 · Melody', 'Slot 2 · Chords', 'Slot 3 · Bass', 'Slot 4 · Drums', 'Slot 5 · Harmony'];
 
 const InstrumentSelector = memo(({
   disabled = false,
   performanceMode = 'solo',
   onPerformanceModeChange,
-  score,
-  instrumentConfig = { band: {}, orchestra: {} },
+  instrumentConfig = { band: {}, bandSlots: {} },
   onInstrumentConfigChange,
-  onImportOrchestraScore,
 }) => {
   const {
     tone,
@@ -63,16 +64,11 @@ const InstrumentSelector = memo(({
     vol,
     reverb,
     sourcePreference = 'auto',
-    setSourcePreference,
   } = useAudioConfig();
+  const activeMode = performanceMode === 'band' ? 'band' : 'solo';
   const selectedTones = useMemo(() => normalizeToneList(tone), [tone]);
   const [isBlendMode, setIsBlendMode] = useState(Array.isArray(tone) && tone.length > 1);
   const [sourceCategoryFilter, setSourceCategoryFilter] = useState('all');
-  const savedToneRef = useRef(null);
-  const orchestraFileInputRef = useRef(null);
-  const orchestraTracks = useMemo(() => getScoreTracks(score), [score]);
-  const orchestraSources = Object.values(instrumentConfig?.orchestraSources ?? {});
-  const bandCount = Math.max(1, Math.min(16, Number(instrumentConfig?.bandCount) || BAND_PARTS.length));
   const soloPitchMode = instrumentConfig?.soloPitchMode || 'natural';
 
   const visibleInstruments = useMemo(() => {
@@ -83,6 +79,7 @@ const InstrumentSelector = memo(({
   const updateChannelConfig = useCallback((group, channelId, field, value) => {
     onInstrumentConfigChange?.((previous) => ({
       ...previous,
+      bandCount: BAND_FIXED_SLOT_COUNT,
       [group]: {
         ...(previous?.[group] ?? {}),
         [channelId]: {
@@ -93,31 +90,10 @@ const InstrumentSelector = memo(({
     }));
   }, [onInstrumentConfigChange]);
 
-  const updateSourceConfig = useCallback((sourceId, field, value) => {
-    onInstrumentConfigChange?.((previous) => ({
-      ...previous,
-      orchestraSources: {
-        ...(previous?.orchestraSources ?? {}),
-        [sourceId]: {
-          ...(previous?.orchestraSources?.[sourceId] ?? {}),
-          [field]: value,
-        },
-      },
-    }));
-  }, [onInstrumentConfigChange]);
-
-  const removeSource = useCallback((sourceId) => {
-    onInstrumentConfigChange?.((previous) => {
-      const nextSources = { ...(previous?.orchestraSources ?? {}) };
-      delete nextSources[sourceId];
-      return { ...previous, orchestraSources: nextSources };
-    });
-  }, [onInstrumentConfigChange]);
-
   const handleApplyBandPreset = useCallback((preset) => {
     onInstrumentConfigChange?.((previous) => ({
       ...previous,
-      bandCount: preset.bandCount,
+      bandCount: BAND_FIXED_SLOT_COUNT,
       bandSlots: { ...preset.bandSlots },
     }));
   }, [onInstrumentConfigChange]);
@@ -125,24 +101,10 @@ const InstrumentSelector = memo(({
   const handleResetBandConfig = useCallback(() => {
     onInstrumentConfigChange?.((previous) => ({
       ...previous,
-      bandCount: 4,
+      bandCount: BAND_FIXED_SLOT_COUNT,
       band: {},
       bandSlots: {},
     }));
-  }, [onInstrumentConfigChange]);
-
-  const handleResetOrchestraConfig = useCallback(() => {
-    onInstrumentConfigChange?.((previous) => {
-      const resetSources = {};
-      Object.entries(previous?.orchestraSources ?? {}).forEach(([id, src]) => {
-        resetSources[id] = { ...src, active: true, solo: false, tone: '', volume: 1 };
-      });
-      return {
-        ...previous,
-        orchestra: {},
-        orchestraSources: resetSources,
-      };
-    });
   }, [onInstrumentConfigChange]);
 
   const handleSetSoloPitchMode = useCallback((nextPitchMode) => {
@@ -161,91 +123,13 @@ const InstrumentSelector = memo(({
     });
   }, [reverb, sourcePreference, tone, vol]);
 
-  const renderSourceConfig = (source) => {
-    const sourceTracks = getScoreTracks(source.content);
-    const isSolo = Boolean(source.solo);
-    return (
-      <React.Fragment key={source.id}>
-        <div className="orchestra-source-row">
-          <div className="channel-config-head">
-            <label className="channel-config-name" title={source.title}>
-              <input
-                type="checkbox"
-                checked={source.active !== false}
-                disabled={disabled}
-                onChange={(event) => updateSourceConfig(source.id, 'active', event.target.checked)}
-              />
-              <span>{source.title}</span>
-            </label>
-            <button
-              type="button"
-              className={`channel-solo-btn ${isSolo ? 'active' : ''}`}
-              disabled={disabled || source.active === false}
-              title="獨奏此匯入譜面 (Solo)"
-              onClick={() => updateSourceConfig(source.id, 'solo', !isSolo)}
-            >
-              S
-            </button>
-          </div>
-          <select
-            aria-label={`${source.title} source instrument`}
-            disabled={disabled || source.active === false}
-            value={source.tone ?? ''}
-            onChange={(event) => updateSourceConfig(source.id, 'tone', event.target.value)}
-          >
-            <option value="">Original / source GM</option>
-            {ALL_INSTRUMENTS.map((instrument) => (
-              <option key={instrument.id} value={instrument.id}>
-                {instrument.label} ({instrument.sourceLabel})
-              </option>
-            ))}
-          </select>
-          <label className="channel-volume">
-            <span>VOL</span>
-            <input
-              aria-label={`${source.title} source volume`}
-              type="range"
-              min="0"
-              max="1"
-              step="0.05"
-              disabled={disabled || source.active === false}
-              value={source.volume ?? 1}
-              onChange={(event) => updateSourceConfig(source.id, 'volume', Number(event.target.value))}
-            />
-          </label>
-          <button
-            type="button"
-            className="remove-source-button"
-            title="移除匯入譜面"
-            disabled={disabled}
-            onClick={() => removeSource(source.id)}
-          >
-            <X size={14} />
-          </button>
-        </div>
-        {sourceTracks.map((track) => renderChannelConfig(
-          'orchestra',
-          `imported:${source.id}:${track.id}`,
-          `${source.title} · ${track.name}`,
-          { trackMeta: track },
-        ))}
-      </React.Fragment>
-    );
-  };
-
-  const renderChannelConfig = (group, channelId, label, options = {}) => {
-    const config = instrumentConfig?.[group]?.[channelId] ?? {};
-    const isBandSlot = group === 'bandSlots';
-    const defaultFamily = options.defaultFamily ?? 'melody';
+  const renderBandSlotRow = (slotIndex) => {
+    const channelId = `slot-${slotIndex + 1}`;
+    const label = FIXED_BAND_SLOT_LABELS[slotIndex] ?? `Slot ${slotIndex + 1}`;
+    const defaultFamily = BAND_SLOT_FAMILIES[slotIndex] ?? 'melody';
+    const config = instrumentConfig?.bandSlots?.[channelId] ?? {};
     const activeFamily = config.family ?? defaultFamily;
     const isSolo = Boolean(config.solo);
-    const trackMeta = options.trackMeta ?? null;
-    const subtitle = trackMeta
-      ? [
-        trackMeta.instrument ? `${trackMeta.instrument}` : null,
-        trackMeta.noteCount ? `${trackMeta.noteCount} notes` : null,
-      ].filter(Boolean).join(' · ')
-      : null;
 
     const handleAuditionChannel = () => {
       if (config.tone) {
@@ -256,36 +140,26 @@ const InstrumentSelector = memo(({
         });
         return;
       }
-      if (isBandSlot) {
-        const partMeta = BAND_PARTS.find((part) => part.id === activeFamily) ?? BAND_PARTS[0];
-        handlePreviewCurrentTone('midi-original', {
-          sampleSet: partMeta.sampleSet,
-          noteName: partMeta.testNote,
-          outputGain: (vol ?? 0.65) * (config.volume ?? 1),
-        });
-        return;
-      }
-      const sampleSet = trackMeta?.midiSampleSet ?? 'gm:acoustic_grand_piano';
+      const partMeta = BAND_PARTS.find((part) => part.id === activeFamily) ?? BAND_PARTS[0];
       handlePreviewCurrentTone('midi-original', {
-        sampleSet,
-        noteName: sampleSet === 'pearl-acoustic-drums' ? 'C2' : 'C4',
+        sampleSet: partMeta.sampleSet,
+        noteName: partMeta.testNote,
         outputGain: (vol ?? 0.65) * (config.volume ?? 1),
       });
     };
 
     return (
-      <div className={`channel-config-row ${isBandSlot ? 'channel-config-row-band' : ''} ${isSolo ? 'is-solo' : ''}`} key={channelId}>
+      <div className={`channel-config-row channel-config-row-band ${isSolo ? 'is-solo' : ''}`} key={channelId}>
         <div className="channel-config-head">
-          <label className="channel-config-name" title={subtitle ? `${label} (${subtitle})` : label}>
+          <label className="channel-config-name" title={label}>
             <input
               type="checkbox"
               checked={config.active !== false}
               disabled={disabled}
-              onChange={(event) => updateChannelConfig(group, channelId, 'active', event.target.checked)}
+              onChange={(event) => updateChannelConfig('bandSlots', channelId, 'active', event.target.checked)}
             />
             <span className="channel-config-title-wrap">
               <span className="channel-config-title">{label}</span>
-              {subtitle ? <span className="channel-config-subtitle">{subtitle}</span> : null}
             </span>
           </label>
           <div className="channel-quick-actions">
@@ -294,7 +168,7 @@ const InstrumentSelector = memo(({
               className={`channel-solo-btn ${isSolo ? 'active' : ''}`}
               disabled={disabled || config.active === false}
               title="獨奏此聲部 (Solo)"
-              onClick={() => updateChannelConfig(group, channelId, 'solo', !isSolo)}
+              onClick={() => updateChannelConfig('bandSlots', channelId, 'solo', !isSolo)}
             >
               S
             </button>
@@ -309,26 +183,24 @@ const InstrumentSelector = memo(({
             </button>
           </div>
         </div>
-        {isBandSlot ? (
-          <select
-            aria-label={`${label} role`}
-            disabled={disabled || config.active === false}
-            value={activeFamily}
-            onChange={(event) => updateChannelConfig(group, channelId, 'family', event.target.value)}
-            title="分配樂團聲部角色 (Part Family)"
-          >
-            {BAND_PARTS.map((part) => (
-              <option key={part.id} value={part.id}>{part.label}</option>
-            ))}
-          </select>
-        ) : null}
         <select
-          aria-label={`${label} instrument`}
+          aria-label={`${label} 聲部角色`}
+          disabled={disabled || config.active === false}
+          value={activeFamily}
+          onChange={(event) => updateChannelConfig('bandSlots', channelId, 'family', event.target.value)}
+          title="分配樂團聲部角色"
+        >
+          {BAND_PARTS.map((part) => (
+            <option key={part.id} value={part.id}>{part.label}</option>
+          ))}
+        </select>
+        <select
+          aria-label={`${label} 樂器音色`}
           disabled={disabled || config.active === false}
           value={config.tone ?? ''}
-          onChange={(event) => updateChannelConfig(group, channelId, 'tone', event.target.value)}
+          onChange={(event) => updateChannelConfig('bandSlots', channelId, 'tone', event.target.value)}
         >
-          <option value="">Default / source GM</option>
+          <option value="">預設原軌樂器</option>
           {ALL_INSTRUMENTS.map((instrument) => (
             <option key={instrument.id} value={instrument.id}>
               {instrument.label} ({instrument.sourceLabel})
@@ -338,14 +210,14 @@ const InstrumentSelector = memo(({
         <label className="channel-volume">
           <span>VOL</span>
           <input
-            aria-label={`${label} volume`}
+            aria-label={`${label} 音量`}
             type="range"
             min="0"
             max="1"
             step="0.05"
             disabled={disabled || config.active === false}
             value={config.volume ?? 1}
-            onChange={(event) => updateChannelConfig(group, channelId, 'volume', Number(event.target.value))}
+            onChange={(event) => updateChannelConfig('bandSlots', channelId, 'volume', Number(event.target.value))}
           />
         </label>
       </div>
@@ -353,26 +225,22 @@ const InstrumentSelector = memo(({
   };
 
   const handlePerformanceModeChange = useCallback((nextMode) => {
-    if (nextMode === performanceMode) return;
+    if (nextMode === activeMode) return;
 
-    if (nextMode === 'orchestra') {
-      savedToneRef.current = tone;
-      setTone('midi-original');
-      setIsBlendMode(false);
-    } else if (performanceMode === 'orchestra') {
-      const restoredTones = normalizeToneList(savedToneRef.current ?? 'piano');
-      setTone(nextMode === 'band' ? restoredTones : restoredTones[0]);
-      setIsBlendMode(nextMode === 'band');
-    } else if (nextMode === 'band') {
+    if (nextMode === 'band') {
       setTone(normalizeToneList(tone));
       setIsBlendMode(true);
+      onInstrumentConfigChange?.((previous) => ({
+        ...previous,
+        bandCount: BAND_FIXED_SLOT_COUNT,
+      }));
     } else {
       setTone(normalizeToneList(tone)[0]);
       setIsBlendMode(false);
     }
 
     onPerformanceModeChange?.(nextMode);
-  }, [onPerformanceModeChange, performanceMode, setTone, tone]);
+  }, [activeMode, onInstrumentConfigChange, onPerformanceModeChange, setTone, tone]);
 
   const handleSelectTone = useCallback((id) => {
     if (!isBlendMode) {
@@ -401,6 +269,11 @@ const InstrumentSelector = memo(({
     }
   }, [setTone]);
 
+  const activeBandSlotCount = Array.from(
+    { length: BAND_FIXED_SLOT_COUNT },
+    (_, index) => instrumentConfig?.bandSlots?.[`slot-${index + 1}`]?.active !== false,
+  ).filter(Boolean).length;
+
   return (
     <div className="instrument-selector-wrap">
       <div className="instrument-toolbar">
@@ -409,27 +282,11 @@ const InstrumentSelector = memo(({
             <button
               key={id}
               type="button"
-              aria-pressed={performanceMode === id}
+              aria-pressed={activeMode === id}
               disabled={disabled}
               onClick={() => handlePerformanceModeChange(id)}
             >
               {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="audio-source-engine-group" role="group" aria-label="音源引擎模式">
-          {AUDIO_ENGINE_MODES.map((engineMode) => (
-            <button
-              key={engineMode.id}
-              type="button"
-              className="engine-mode-btn"
-              aria-pressed={sourcePreference === engineMode.id}
-              disabled={disabled}
-              title={engineMode.description}
-              onClick={() => setSourcePreference?.(engineMode.id)}
-            >
-              {engineMode.label}
             </button>
           ))}
         </div>
@@ -439,23 +296,22 @@ const InstrumentSelector = memo(({
           className="audition-tone-button"
           disabled={disabled}
           title="試聽目前選擇的音源音色"
-          onClick={() => handlePreviewCurrentTone(performanceMode === 'solo' ? selectedTones : 'piano')}
+          onClick={() => handlePreviewCurrentTone(activeMode === 'solo' ? selectedTones : 'piano')}
         >
           <Headphones size={13} />
           <span>試聽音源</span>
         </button>
 
-        {performanceMode === 'solo' || performanceMode === 'band' ? (
+        {activeMode === 'solo' ? (
           <label className="blend-toggle" title="允許同時選取多種音色疊加合成">
             <input type="checkbox" checked={isBlendMode} disabled={disabled} onChange={handleToggleBlendMode} />
             <span className="blend-toggle-track" aria-hidden="true" />
-            <span>Blend</span>
-            <span className="blend-sublabel">/ 合成</span>
+            <span>疊音</span>
           </label>
         ) : null}
       </div>
 
-      {performanceMode === 'solo' ? (
+      {activeMode === 'solo' ? (
         <div className="solo-subtoolbar">
           <div className="source-category-tabs" role="group" aria-label="音源分類篩選">
             {AUDIO_SOURCE_CATEGORIES.map((category) => (
@@ -488,26 +344,12 @@ const InstrumentSelector = memo(({
         </div>
       ) : null}
 
-      {performanceMode === 'band' ? (
-        <div className="channel-config-list" aria-label="Band instrument channels">
+      {activeMode === 'band' ? (
+        <div className="channel-config-list" aria-label="樂團 5 槽位編制">
           <div className="channel-count">
-            <span>
-              Active instruments: {Array.from({ length: bandCount }, (_, index) => instrumentConfig?.bandSlots?.[`slot-${index + 1}`]?.active !== false).filter(Boolean).length} / {bandCount}
+            <span className="tabular-nums">
+              啟用聲部：{activeBandSlotCount} / {BAND_FIXED_SLOT_COUNT} 槽位
             </span>
-            <label className="channel-count-control">
-              聲部數量
-              <input
-                type="number"
-                min="1"
-                max="16"
-                value={bandCount}
-                disabled={disabled}
-                onChange={(event) => onInstrumentConfigChange?.((previous) => ({
-                  ...previous,
-                  bandCount: Math.max(1, Math.min(16, Number(event.target.value) || 1)),
-                }))}
-              />
-            </label>
             <div className="band-preset-bar">
               {BAND_PRESETS.map((preset) => (
                 <button
@@ -526,79 +368,18 @@ const InstrumentSelector = memo(({
                 className="band-preset-btn reset"
                 disabled={disabled}
                 onClick={handleResetBandConfig}
-                title="重設樂團聲部配置"
+                title="重設 5 槽位樂團配置"
               >
                 <RotateCcw size={11} />
                 <span>重設</span>
               </button>
             </div>
           </div>
-          {Array.from({ length: bandCount }, (_, index) => {
-            const slotId = `slot-${index + 1}`;
-            const defaultFamily = BAND_SLOT_FAMILIES[index] ?? 'melody';
-            const fallbackPart = BAND_PARTS[index] ?? BAND_PARTS[0];
-            return renderChannelConfig(
-              'bandSlots',
-              slotId,
-              BAND_SLOT_LABELS[index] ?? fallbackPart.label,
-              { defaultFamily },
-            );
-          })}
+          {Array.from({ length: BAND_FIXED_SLOT_COUNT }, (_, index) => renderBandSlotRow(index))}
         </div>
       ) : null}
 
-      {performanceMode === 'orchestra' ? (
-        <div className="channel-config-list" aria-label="Orchestra track instruments">
-          <div className="source-import-toolbar">
-            <button
-              type="button"
-              className="source-import-button"
-              disabled={disabled}
-              onClick={() => orchestraFileInputRef.current?.click()}
-            >
-              <Upload size={14} /> 匯入另一份多軌譜面
-            </button>
-            <button
-              type="button"
-              className="band-preset-btn reset"
-              disabled={disabled}
-              onClick={handleResetOrchestraConfig}
-              title="恢復所有軌道為預設原始樂器與音量"
-            >
-              <RotateCcw size={12} /> 全部啟用 / 重設軌道
-            </button>
-            <input
-              ref={orchestraFileInputRef}
-              type="file"
-              accept=".json,.mid,.midi,.xml,.musicxml,.mxl"
-              hidden
-              onChange={(event) => {
-                const [file] = event.target.files ?? [];
-                onImportOrchestraScore?.(file);
-                event.target.value = '';
-              }}
-            />
-          </div>
-          {orchestraSources.length ? (
-            <div className="orchestra-source-list">{orchestraSources.map(renderSourceConfig)}</div>
-          ) : null}
-          <div className="channel-count">
-            Active tracks: {orchestraTracks.filter((track) => instrumentConfig?.orchestra?.[track.id]?.active !== false).length + orchestraSources.filter((source) => source.active !== false).length} / {orchestraTracks.length + orchestraSources.length}
-          </div>
-          {orchestraTracks.length
-            ? orchestraTracks.map((track) => renderChannelConfig(
-              'orchestra',
-              track.id,
-              `${track.name}${track.channel == null ? '' : ` · CH ${Number(track.channel) + 1}`}`,
-              { trackMeta: track },
-            ))
-            : <p className="orchestra-mode-note">Load a multi-track MIDI score to configure instruments per track.</p>}
-        </div>
-      ) : null}
-
-      {performanceMode === 'orchestra' ? <p className="orchestra-mode-note">依 MIDI 軌道原始樂器演奏</p> : null}
-
-      {performanceMode === 'solo' ? (
+      {activeMode === 'solo' ? (
         <div className="instrument-selector">
           {visibleInstruments.map(({ id, label, Icon, sub, sourceLabel }) => {
             const active = selectedTones.includes(id);
@@ -631,16 +412,20 @@ const InstrumentSelector = memo(({
           display: flex;
           flex-direction: column;
           align-items: center;
-          gap: 8px;
+          gap: 10px;
+          border-radius: 16px;
+          border: 1px solid rgba(148, 163, 184, 0.22);
+          background: rgba(15, 23, 42, 0.72);
+          padding: 14px 16px;
+          backdrop-filter: blur(12px);
         }
         .instrument-toolbar {
           display: flex;
           flex-wrap: wrap;
           align-items: center;
           gap: 8px;
-          width: min(100%, 980px);
+          width: 100%;
           justify-content: flex-end;
-          padding: 0 16px;
         }
         .performance-modes {
           display: inline-flex;
@@ -649,51 +434,25 @@ const InstrumentSelector = memo(({
           padding: 3px;
           border: 1px solid rgba(219,234,254,0.18);
           border-radius: 12px;
-          background: rgba(5, 8, 28, 0.7);
+          background: rgba(5, 8, 28, 0.72);
         }
         .performance-modes button {
-          min-height: 30px;
+          min-height: 32px;
           border: 0;
           border-radius: 8px;
           background: transparent;
-          padding: 0 12px;
-          color: rgba(219,234,254,0.65);
-          font-size: 10px;
-          font-weight: 800;
+          padding: 0 14px;
+          color: rgba(219,234,254,0.68);
+          font-size: 12px;
+          font-weight: 700;
           cursor: pointer;
+          white-space: nowrap;
         }
         .performance-modes button[aria-pressed="true"] {
-          background: rgba(45, 212, 191, 0.22);
-          color: #ccfbf1;
-        }
-        .performance-modes button:disabled {
-          cursor: wait;
-          opacity: 0.55;
-        }
-        .audio-source-engine-group {
-          display: inline-flex;
-          gap: 2px;
-          padding: 3px;
-          border: 1px solid rgba(219,234,254,0.16);
-          border-radius: 11px;
-          background: rgba(5, 8, 28, 0.65);
-        }
-        .engine-mode-btn {
-          min-height: 26px;
-          border: 0;
-          border-radius: 7px;
-          background: transparent;
-          padding: 0 9px;
-          color: rgba(219,234,254,0.62);
-          font-size: 10px;
-          font-weight: 800;
-          cursor: pointer;
-        }
-        .engine-mode-btn[aria-pressed="true"] {
           background: rgba(56, 189, 248, 0.22);
           color: #e0f2fe;
         }
-        .engine-mode-btn:disabled {
+        .performance-modes button:disabled {
           cursor: wait;
           opacity: 0.55;
         }
@@ -703,13 +462,14 @@ const InstrumentSelector = memo(({
           gap: 5px;
           min-height: 32px;
           border: 1px solid rgba(250, 204, 21, 0.35);
-          border-radius: 999px;
+          border-radius: 10px;
           background: rgba(250, 204, 21, 0.12);
-          padding: 0 11px;
+          padding: 0 12px;
           color: #fef08a;
-          font-size: 10px;
-          font-weight: 800;
+          font-size: 11px;
+          font-weight: 700;
           cursor: pointer;
+          white-space: nowrap;
         }
         .audition-tone-button:hover:not(:disabled) {
           background: rgba(250, 204, 21, 0.22);
@@ -724,8 +484,7 @@ const InstrumentSelector = memo(({
           align-items: center;
           justify-content: space-between;
           gap: 8px;
-          width: min(100%, 980px);
-          padding: 0 16px;
+          width: 100%;
         }
         .source-category-tabs {
           display: inline-flex;
@@ -737,14 +496,14 @@ const InstrumentSelector = memo(({
           background: rgba(5, 8, 28, 0.52);
         }
         .source-category-tabs button {
-          min-height: 24px;
+          min-height: 26px;
           border: 0;
           border-radius: 7px;
           background: transparent;
-          padding: 0 9px;
-          color: rgba(219,234,254,0.62);
-          font-size: 10px;
-          font-weight: 800;
+          padding: 0 10px;
+          color: rgba(219,234,254,0.65);
+          font-size: 11px;
+          font-weight: 700;
           cursor: pointer;
         }
         .source-category-tabs button[aria-pressed="true"] {
@@ -755,47 +514,37 @@ const InstrumentSelector = memo(({
           display: inline-flex;
           align-items: center;
           gap: 6px;
-          color: rgba(219,234,254,0.75);
-          font-size: 10px;
-          font-weight: 800;
-        }
-        .solo-pitch-select-wrap select {
-          min-height: 26px;
-          border: 1px solid rgba(219,234,254,0.2);
-          border-radius: 8px;
-          background: #10152e;
-          padding: 0 8px;
-          color: #e0f2fe;
-          font-size: 10px;
+          color: rgba(219,234,254,0.78);
+          font-size: 11px;
           font-weight: 700;
         }
-        .orchestra-mode-note {
-          margin: 0;
-          padding: 8px 12px 0;
-          color: rgba(219,234,254,0.72);
+        .solo-pitch-select-wrap select {
+          min-height: 28px;
+          border: 1px solid rgba(219,234,254,0.2);
+          border-radius: 8px;
+          background: #0b1120;
+          padding: 0 8px;
+          color: #e0f2fe;
           font-size: 11px;
+          font-weight: 600;
         }
         .channel-config-list {
           display: grid;
-          width: min(100%, 980px);
-          grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+          width: 100%;
+          grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
           gap: 8px;
-          padding: 4px 16px;
         }
         .channel-config-row {
           display: grid;
-          grid-template-columns: minmax(110px, 1.15fr) minmax(130px, 1.2fr) minmax(84px, 0.8fr);
+          grid-template-columns: minmax(110px, 1.1fr) minmax(110px, 0.95fr) minmax(125px, 1.15fr) minmax(78px, 0.75fr);
           align-items: center;
           gap: 8px;
           min-width: 0;
           padding: 8px 10px;
           border: 1px solid rgba(219,234,254,0.14);
           border-radius: 12px;
-          background: rgba(5, 8, 28, 0.58);
-          color: rgba(219,234,254,0.78);
-        }
-        .channel-config-row.channel-config-row-band {
-          grid-template-columns: minmax(105px, 1fr) minmax(105px, 0.95fr) minmax(125px, 1.15fr) minmax(78px, 0.75fr);
+          background: rgba(5, 8, 28, 0.62);
+          color: rgba(219,234,254,0.82);
         }
         .channel-config-row.is-solo {
           border-color: rgba(250, 204, 21, 0.55);
@@ -814,9 +563,8 @@ const InstrumentSelector = memo(({
           gap: 7px;
           min-width: 0;
           overflow: hidden;
-          font-size: 10px;
-          font-weight: 900;
-          letter-spacing: 0.06em;
+          font-size: 11px;
+          font-weight: 700;
         }
         .channel-config-title-wrap {
           display: flex;
@@ -828,18 +576,8 @@ const InstrumentSelector = memo(({
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
-          text-transform: uppercase;
         }
-        .channel-config-subtitle {
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-          font-size: 8px;
-          font-weight: 700;
-          color: rgba(148, 163, 184, 0.9);
-          letter-spacing: 0.02em;
-        }
-        .channel-config-name input { accent-color: #2dd4bf; }
+        .channel-config-name input { accent-color: #38bdf8; }
         .channel-quick-actions {
           display: inline-flex;
           align-items: center;
@@ -851,14 +589,14 @@ const InstrumentSelector = memo(({
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          width: 22px;
-          height: 22px;
+          width: 24px;
+          height: 24px;
           border: 1px solid rgba(219,234,254,0.2);
           border-radius: 6px;
           background: rgba(15, 23, 42, 0.75);
           color: rgba(219,234,254,0.75);
-          font-size: 9px;
-          font-weight: 900;
+          font-size: 10px;
+          font-weight: 800;
           cursor: pointer;
         }
         .channel-solo-btn.active {
@@ -868,8 +606,8 @@ const InstrumentSelector = memo(({
         }
         .channel-preview-btn:hover:not(:disabled),
         .channel-solo-btn:hover:not(:disabled) {
-          border-color: rgba(45, 212, 191, 0.5);
-          color: #ccfbf1;
+          border-color: rgba(56, 189, 248, 0.55);
+          color: #e0f2fe;
         }
         .channel-count {
           grid-column: 1 / -1;
@@ -877,166 +615,82 @@ const InstrumentSelector = memo(({
           flex-wrap: wrap;
           align-items: center;
           gap: 10px;
-          padding: 2px 3px;
-          color: rgba(153,246,228,0.8);
-          font-size: 9px;
-          font-weight: 900;
-          letter-spacing: 0.14em;
-          text-transform: uppercase;
-        }
-        .channel-count-control {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          text-transform: none;
-          letter-spacing: 0;
-        }
-        .channel-count-control input {
-          width: 48px;
-          min-height: 24px;
-          border: 1px solid rgba(219,234,254,0.2);
-          border-radius: 7px;
-          background: #10152e;
-          padding: 0 5px;
-          color: #e0f2fe;
-          font-size: 10px;
+          padding: 2px 2px 4px;
+          color: rgba(186,230,253,0.85);
+          font-size: 11px;
+          font-weight: 700;
         }
         .band-preset-bar {
           display: inline-flex;
           flex-wrap: wrap;
           gap: 6px;
           margin-left: auto;
-          text-transform: none;
-          letter-spacing: 0;
         }
         .band-preset-btn {
           display: inline-flex;
           align-items: center;
           gap: 4px;
-          min-height: 24px;
-          border: 1px solid rgba(45, 212, 191, 0.3);
-          border-radius: 7px;
-          background: rgba(45, 212, 191, 0.1);
-          padding: 0 8px;
-          color: #ccfbf1;
-          font-size: 10px;
-          font-weight: 800;
+          min-height: 26px;
+          border: 1px solid rgba(56, 189, 248, 0.3);
+          border-radius: 8px;
+          background: rgba(56, 189, 248, 0.12);
+          padding: 0 9px;
+          color: #e0f2fe;
+          font-size: 11px;
+          font-weight: 600;
           cursor: pointer;
         }
         .band-preset-btn.reset {
           border-color: rgba(219, 234, 254, 0.22);
           background: rgba(15, 23, 42, 0.65);
-          color: rgba(219, 234, 254, 0.8);
+          color: rgba(219, 234, 254, 0.82);
         }
         .band-preset-btn:disabled { cursor: wait; opacity: 0.55; }
-        .source-import-toolbar {
-          grid-column: 1 / -1;
-          display: flex;
-          flex-wrap: wrap;
-          align-items: center;
-          gap: 8px;
-          justify-content: flex-start;
-        }
-        .source-import-button {
-          display: inline-flex;
-          align-items: center;
-          gap: 7px;
-          min-height: 30px;
-          border: 1px solid rgba(45,212,191,0.35);
-          border-radius: 8px;
-          background: rgba(45,212,191,0.12);
-          padding: 0 10px;
-          color: #ccfbf1;
-          font-size: 10px;
-          font-weight: 800;
-          cursor: pointer;
-        }
-        .source-import-button:disabled { cursor: wait; opacity: 0.55; }
-        .orchestra-source-list {
-          display: grid;
-          grid-column: 1 / -1;
-          gap: 8px;
-        }
-        .orchestra-source-row {
-          display: grid;
-          grid-template-columns: minmax(110px, 1.1fr) minmax(130px, 1.2fr) minmax(90px, 0.9fr) 28px;
-          align-items: center;
-          gap: 10px;
-          min-width: 0;
-          padding: 8px 10px;
-          border: 1px solid rgba(45,212,191,0.2);
-          border-radius: 12px;
-          background: rgba(5, 8, 28, 0.48);
-        }
-        .remove-source-button {
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          width: 28px;
-          height: 28px;
-          border: 1px solid rgba(251,113,133,0.3);
-          border-radius: 7px;
-          background: rgba(251,113,133,0.1);
-          color: #fecdd3;
-          cursor: pointer;
-        }
-        .remove-source-button:disabled { cursor: wait; opacity: 0.55; }
-        .channel-config-row select,
-        .orchestra-source-row select {
+        .channel-config-row select {
           min-width: 0;
           min-height: 30px;
           border: 1px solid rgba(219,234,254,0.2);
           border-radius: 8px;
-          background: #10152e;
+          background: #0b1120;
           padding: 0 7px;
           color: #e0f2fe;
-          font-size: 10px;
+          font-size: 11px;
         }
         .channel-volume {
           display: flex;
           align-items: center;
           gap: 6px;
-          font-size: 8px;
-          font-weight: 900;
-          letter-spacing: 0.12em;
+          font-size: 10px;
+          font-weight: 700;
+          color: rgba(148, 163, 184, 0.9);
         }
-        .channel-volume input { width: 100%; min-width: 32px; accent-color: #2dd4bf; }
+        .channel-volume input { width: 100%; min-width: 32px; accent-color: #38bdf8; }
         .blend-toggle {
           display: inline-flex;
           align-items: center;
           gap: 6px;
-          min-height: 34px;
+          min-height: 32px;
           border: 1px solid rgba(219,234,254,0.18);
-          border-radius: 999px;
-          background: rgba(5, 8, 28, 0.7);
-          padding: 5px 10px;
+          border-radius: 10px;
+          background: rgba(5, 8, 28, 0.72);
+          padding: 4px 10px;
           color: rgba(219,234,254,0.82);
-          font-size: 10px;
-          font-weight: 900;
-          letter-spacing: 0.14em;
-          text-transform: uppercase;
+          font-size: 11px;
+          font-weight: 700;
           cursor: pointer;
-        }
-        .blend-sublabel {
-          font-size: 9px;
-          opacity: 0.72;
         }
         .blend-toggle input {
           position: absolute;
           opacity: 0;
           pointer-events: none;
         }
-        .blend-toggle:has(input:disabled) {
-          cursor: wait;
-          opacity: 0.55;
-        }
         .blend-toggle-track {
           position: relative;
-          width: 34px;
+          width: 32px;
           height: 18px;
           border-radius: 999px;
           background: rgba(15,23,42,0.86);
-          box-shadow: inset 0 0 0 1px rgba(219,234,254,0.2);
+          box-shadow: inset 0 0 0 1px rgba(219,234,254,0.22);
         }
         .blend-toggle-track::after {
           content: '';
@@ -1050,19 +704,18 @@ const InstrumentSelector = memo(({
           transition: transform 160ms ease, background 160ms ease;
         }
         .blend-toggle input:checked + .blend-toggle-track {
-          background: rgba(45, 212, 191, 0.32);
+          background: rgba(56, 189, 248, 0.35);
         }
         .blend-toggle input:checked + .blend-toggle-track::after {
-          transform: translateX(16px);
+          transform: translateX(14px);
           background: #fef3c7;
         }
         .instrument-selector {
           display: flex;
-          gap: 10px;
+          gap: 8px;
           justify-content: center;
-          padding: 4px 16px 0;
           flex-wrap: wrap;
-          position: relative;
+          width: 100%;
         }
         .instrument-btn {
           position: relative;
@@ -1072,93 +725,46 @@ const InstrumentSelector = memo(({
           align-items: center;
           justify-content: center;
           gap: 4px;
-          padding: 8px 14px;
-          border-radius: 18px;
-          border: 1px solid rgba(219,234,254,0.18);
-          background:
-            radial-gradient(circle at 50% 0%, rgba(125,211,252,0.1), transparent 48%),
-            linear-gradient(180deg, rgba(226,232,255,0.08), rgba(196,181,253,0.025)),
-            rgba(5, 8, 28, 0.76);
-          color: rgba(219,234,254,0.7);
+          padding: 8px 12px;
+          border-radius: 14px;
+          border: 1px solid rgba(219,234,254,0.16);
+          background: rgba(5, 8, 28, 0.72);
+          color: rgba(219,234,254,0.74);
           cursor: pointer;
-          transition: transform 160ms ease, border-color 180ms ease, color 180ms ease, box-shadow 180ms ease, background 180ms ease;
+          transition: transform 160ms ease, border-color 180ms ease, color 180ms ease, background 180ms ease;
           font-family: inherit;
           min-width: 78px;
-          min-height: 60px;
-          box-shadow:
-            inset 0 1px 0 rgba(255,255,255,0.08),
-            0 14px 34px rgba(0,0,0,0.26),
-            0 0 18px rgba(99,102,241,0.08);
-          backdrop-filter: blur(14px);
+          min-height: 58px;
         }
         .instrument-btn:disabled {
           cursor: wait;
           opacity: 0.55;
-          transform: none;
-        }
-        .instrument-btn::before {
-          content: '';
-          position: absolute;
-          inset: -45% -20%;
-          background: linear-gradient(120deg, transparent 35%, rgba(255,255,255,0.2), transparent 65%);
-          opacity: 0;
-          transform: translateX(-32%);
-          transition: opacity 180ms ease, transform 420ms ease;
-          pointer-events: none;
         }
         .instrument-btn:hover {
-          transform: translateY(-2px);
-          background:
-            radial-gradient(circle at 50% 0%, rgba(250,204,21,0.12), transparent 48%),
-            linear-gradient(180deg, rgba(255,255,255,0.11), rgba(196,181,253,0.04)),
-            rgba(8, 12, 34, 0.88);
-          color: rgba(255,255,255,0.92);
-          border-color: rgba(253,224,171,0.34);
-          box-shadow:
-            inset 0 1px 0 rgba(255,255,255,0.12),
-            0 18px 38px rgba(0,0,0,0.3),
-            0 0 24px rgba(250,204,21,0.12);
-        }
-        .instrument-btn:hover::before {
-          opacity: 1;
-          transform: translateX(32%);
+          transform: translateY(-1px);
+          background: rgba(15, 23, 42, 0.92);
+          color: #ffffff;
+          border-color: rgba(253,224,171,0.36);
         }
         .instrument-btn.active {
-          background:
-            radial-gradient(circle at 50% 0%, rgba(253,224,171,0.26), transparent 52%),
-            linear-gradient(180deg, rgba(125,211,252,0.18), rgba(196,181,253,0.12)),
-            rgba(6, 10, 30, 0.88);
+          background: rgba(56, 189, 248, 0.2);
           border-color: rgba(253,224,171,0.58);
           color: #fef3c7;
-          box-shadow:
-            inset 0 1px 0 rgba(255,255,255,0.14),
-            0 18px 42px rgba(0,0,0,0.28),
-            0 0 28px rgba(191,219,254,0.16),
-            0 0 18px rgba(250,204,21,0.14);
         }
         .instrument-icon {
           display: flex;
           align-items: center;
           justify-content: center;
-          line-height: 1;
-          transition: transform 180ms ease, filter 180ms ease;
-        }
-        .instrument-btn:hover .instrument-icon,
-        .instrument-btn.active .instrument-icon {
-          transform: scale(1.12);
-          filter: drop-shadow(0 0 10px currentColor);
         }
         .instrument-label {
           font-size: 11px;
-          font-weight: 800;
-          letter-spacing: 0.08em;
+          font-weight: 700;
           white-space: nowrap;
         }
         .instrument-source-badge {
-          font-size: 8px;
-          font-weight: 700;
-          letter-spacing: 0.04em;
-          color: rgba(186, 230, 253, 0.72);
+          font-size: 9px;
+          font-weight: 600;
+          color: rgba(148, 163, 184, 0.85);
           white-space: nowrap;
         }
         .instrument-btn.active .instrument-source-badge {

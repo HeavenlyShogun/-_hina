@@ -10,7 +10,8 @@ const LYRE_KEYS = {
   C4: 'a', D4: 's', E4: 'd', F4: 'f', G4: 'g', A4: 'h', B4: 'j',
   C5: 'q', D5: 'w', E5: 'e', F5: 'r', G5: 't', A5: 'y', B5: 'u',
 };
-export const BAND_SLOT_FAMILIES = ['melody', 'chords', 'bass', 'drums', 'melody', 'melody', 'melody', 'melody', 'melody', 'melody', 'melody', 'bass', 'melody', 'drums', 'chords', 'melody'];
+export const BAND_FIXED_SLOT_COUNT = 5;
+export const BAND_SLOT_FAMILIES = ['melody', 'chords', 'bass', 'drums', 'melody'];
 
 export const SOLO_PITCH_MODES = [
   { id: 'natural', label: '21鍵自然音 (預設)', description: '僅保留 C3–B5 白鍵自然音，過濾黑鍵升降音' },
@@ -20,20 +21,21 @@ export const SOLO_PITCH_MODES = [
 
 export const BAND_PRESETS = [
   {
-    id: 'standard-4',
-    label: '標準四件套 Band',
-    bandCount: 4,
+    id: 'standard-5',
+    label: '標準五件套 Band',
+    bandCount: BAND_FIXED_SLOT_COUNT,
     bandSlots: {
       'slot-1': { active: true, family: 'melody', tone: 'piano', volume: 1, solo: false },
       'slot-2': { active: true, family: 'chords', tone: 'electric-guitar-clean', volume: 0.85, solo: false },
       'slot-3': { active: true, family: 'bass', tone: 'bass', volume: 0.9, solo: false },
       'slot-4': { active: true, family: 'drums', tone: 'drums', volume: 0.85, solo: false },
+      'slot-5': { active: true, family: 'melody', tone: 'violin', volume: 0.7, solo: false },
     },
   },
   {
     id: 'rock-5',
     label: '搖滾雙吉他五件套',
-    bandCount: 5,
+    bandCount: BAND_FIXED_SLOT_COUNT,
     bandSlots: {
       'slot-1': { active: true, family: 'melody', tone: 'retro-saw-synth', volume: 0.9, solo: false },
       'slot-2': { active: true, family: 'chords', tone: 'electric-guitar', volume: 0.85, solo: false },
@@ -43,29 +45,15 @@ export const BAND_PRESETS = [
     },
   },
   {
-    id: 'acoustic-ensemble',
-    label: '空靈木質四重奏',
-    bandCount: 4,
+    id: 'acoustic-5',
+    label: '空靈木質五重奏',
+    bandCount: BAND_FIXED_SLOT_COUNT,
     bandSlots: {
       'slot-1': { active: true, family: 'melody', tone: 'concert-flute', volume: 0.9, solo: false },
       'slot-2': { active: true, family: 'chords', tone: 'orchestral-harp', volume: 0.85, solo: false },
       'slot-3': { active: true, family: 'bass', tone: 'electric-guitar-clean', volume: 0.85, solo: false },
       'slot-4': { active: true, family: 'drums', tone: 'tongue-drum', volume: 0.8, solo: false },
-    },
-  },
-  {
-    id: 'full-8',
-    label: '八聲部大編制',
-    bandCount: 8,
-    bandSlots: {
-      'slot-1': { active: true, family: 'melody', tone: 'piano', volume: 0.95, solo: false },
-      'slot-2': { active: true, family: 'chords', tone: 'electric-guitar-clean', volume: 0.8, solo: false },
-      'slot-3': { active: true, family: 'bass', tone: 'bass', volume: 0.9, solo: false },
-      'slot-4': { active: true, family: 'drums', tone: 'drums', volume: 0.85, solo: false },
-      'slot-5': { active: true, family: 'melody', tone: 'violin', volume: 0.75, solo: false },
-      'slot-6': { active: true, family: 'melody', tone: 'concert-flute', volume: 0.7, solo: false },
-      'slot-7': { active: true, family: 'melody', tone: 'glockenspiel', volume: 0.65, solo: false },
-      'slot-8': { active: true, family: 'melody', tone: 'cozy-triangle-lead', volume: 0.6, solo: false },
+      'slot-5': { active: true, family: 'melody', tone: 'glockenspiel', volume: 0.72, solo: false },
     },
   },
 ];
@@ -214,13 +202,14 @@ export function applyPlaybackMode(normalized, mode = 'solo', selectedTone = 'pia
       bass: 'gm:electric_bass_pick',
       drums: 'pearl-acoustic-drums',
     };
-    const bandCount = Math.max(1, Math.min(16, Number(instrumentConfig.bandCount) || 4));
+    const bandCount = Math.max(1, Math.min(16, Number(instrumentConfig.bandCount) || BAND_FIXED_SLOT_COUNT));
     const slots = Array.from({ length: bandCount }, (_, index) => {
       const slotId = `slot-${index + 1}`;
+      const defaultFamily = BAND_SLOT_FAMILIES[index] ?? 'melody';
       const slotConfig = instrumentConfig.bandSlots?.[slotId]
-        ?? instrumentConfig.band?.[BAND_SLOT_FAMILIES[index]]
+        ?? instrumentConfig.band?.[defaultFamily]
         ?? {};
-      return [slotId, slotConfig, BAND_SLOT_FAMILIES[index]];
+      return [slotId, slotConfig, defaultFamily];
     });
     const hasSoloSlot = slots.some(([, slotConfig]) => slotConfig?.active !== false && Boolean(slotConfig?.solo));
 

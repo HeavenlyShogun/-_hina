@@ -1,9 +1,9 @@
 /**
- * 檔名: max98357a_i2s_audio_test.ino
+ * 檔名: MAX98357A.ino
  * 用途: 單獨測試 MAX98357A (I2S) 音質、底噪，並可直接試播 SD 卡 .txt 譜面
  * 序列埠鮑率: 115200 (建議選 No line ending，程式亦已自動忽略換行符)
  *
- * 接線對照 (與 OLED / MicroSD 腳位完全錯開):
+ * 接線對照 (與 OLED / MicroSD 腳位完全錯開，嚴禁與 PAM8403 同時並接):
  *   - MAX98357A VIN  -> ESP32 5V (VIN)
  *   - MAX98357A GND  -> ESP32 GND
  *   - MAX98357A BCLK -> ESP32 GPIO 27

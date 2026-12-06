@@ -23,6 +23,17 @@ function resolveNextValue(nextValue, currentValue) {
   return typeof nextValue === 'function' ? nextValue(currentValue) : nextValue;
 }
 
+function normalizeVolume(value, fallback = DEFAULT_AUDIO_CONFIG.vol) {
+  if (value === null || value === undefined || value === '') {
+    return fallback;
+  }
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    return fallback;
+  }
+  return Math.min(1, Math.max(0, numeric));
+}
+
 function readStoredAudioConfig() {
   if (typeof window === 'undefined') {
     return {};
@@ -33,7 +44,7 @@ function readStoredAudioConfig() {
     const stored = JSON.parse(window.localStorage.getItem(AUDIO_CONFIG_STORAGE_KEY) || '{}');
     return stored && typeof stored === 'object'
       ? {
-        ...(stored.vol === undefined ? {} : { vol: stored.vol }),
+        ...(stored.vol === undefined ? {} : { vol: normalizeVolume(stored.vol) }),
         ...(stored.tone === undefined ? {} : { tone: normalizeToneSelection(stored.tone) }),
         ...(stored.reverb === undefined ? {} : { reverb: stored.reverb }),
         ...(stored.globalKeyOffset === undefined ? {} : { globalKeyOffset: stored.globalKeyOffset }),
@@ -123,7 +134,7 @@ export function AudioConfigProvider({
   }, []);
 
   const setVol = useCallback((nextValue) => {
-    updateConfig((prev) => ({ vol: resolveNextValue(nextValue, prev.vol) }));
+    updateConfig((prev) => ({ vol: normalizeVolume(resolveNextValue(nextValue, prev.vol), prev.vol) }));
   }, [updateConfig]);
 
   const setTone = useCallback((nextValue) => {

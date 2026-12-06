@@ -443,15 +443,22 @@ async function fetchCachedWithTimeout(url, options = {}, timeoutMs = SAMPLE_LOAD
     return fetchWithTimeout(url, options, timeoutMs);
   }
 
-  const request = new Request(url, options);
-  const cache = await caches.open(AUDIO_SAMPLE_CACHE_NAME);
-  const cached = await cache.match(request);
-  if (cached) {
-    return cached;
+  let cache;
+  let request;
+  try {
+    request = new Request(url, options);
+    cache = await caches.open(AUDIO_SAMPLE_CACHE_NAME);
+    const cached = await cache.match(request);
+    if (cached) {
+      return cached;
+    }
+  } catch {
+    cache = null;
+    request = null;
   }
 
   const response = await fetchWithTimeout(url, options, timeoutMs);
-  if (response.ok) {
+  if (response.ok && cache && request) {
     try {
       await cache.put(request, response.clone());
       await trimAudioSampleCache(cache, MAX_AUDIO_SAMPLE_CACHE_ENTRIES);
@@ -605,6 +612,7 @@ export class AudioEngine {
     this.activeLiveVoices = new Map();
     this.sampleSets = new Map();
     this.sampleSetLoads = new Map();
+    this.failedSampleLoads = new Map();
     this.toneSamplers = new Map();
     this.toneSamplerLoads = new Map();
     this.tonePolySynths = new Map();
@@ -678,19 +686,53 @@ export class AudioEngine {
     return this.audioContext;
   }
 
+  isInitialized() {
+    return Boolean(this.audioContext);
+  }
+
   bindToneContext(context) {
     if (!context || this.toneContext === context) {
       return;
     }
 
-    Tone.setContext(context);
+    try {
+      Tone.setContext(context, true);
+    } catch {
+      Tone.setContext(context);
+    }
     this.toneContext = context;
   }
 
-  async resume() {
+  unlockSync() {
     const context = this.init();
-    if (context.state === 'suspended') await context.resume();
-    return context;
+    this.bindToneContext(context);
+
+    const tasks = [];
+    if (context.state === 'suspended' || context.state === 'interrupted') {
+      try {
+        const resumePromise = context.resume();
+        if (resumePromise && typeof resumePromise.then === 'function') {
+          tasks.push(resumePromise.catch(() => null));
+        }
+      } catch {}
+    }
+
+    try {
+      const tonePromise = Tone.start?.();
+      if (tonePromise && typeof tonePromise.then === 'function') {
+        tasks.push(tonePromise.catch(() => null));
+      }
+    } catch {}
+
+    if (!tasks.length) {
+      return Promise.resolve(context);
+    }
+
+    return Promise.all(tasks).then(() => context);
+  }
+
+  async resume() {
+    return this.unlockSync();
   }
 
   async prepareTone(tone, playback = {}) {
@@ -796,8 +838,40 @@ export class AudioEngine {
     return 'idle';
   }
 
+  async prepareToneWithDeadline(tone, playback = {}, maxWaitMs = 650) {
+    const context = this.init();
+    const effectivePreference = playback?.sourcePreference ?? this.sourcePreference ?? 'auto';
+    if (effectivePreference === 'synthesized') {
+      return context;
+    }
+
+    const loadStatus = this.getToneLoadStatus(tone, playback);
+    const preparePromise = this.prepareTone(tone, playback).catch((error) => {
+      console.warn(`Failed to prepare tone "${tone}". Continuing with synth fallback.`, error);
+      return context;
+    });
+
+    if (loadStatus === 'ready' || loadStatus === 'synthesized' || maxWaitMs <= 0) {
+      return context;
+    }
+
+    let timeoutId = null;
+    await Promise.race([
+      preparePromise,
+      new Promise((resolve) => {
+        timeoutId = window.setTimeout(resolve, maxWaitMs);
+      }),
+    ]);
+    if (timeoutId !== null) {
+      window.clearTimeout(timeoutId);
+    }
+
+    return context;
+  }
+
   async previewTone(tone, options = {}) {
-    const context = await this.resume();
+    const unlockPromise = this.unlockSync();
+    const context = await unlockPromise;
     const targetTone = tone || DEFAULT_RENDER_CONFIG.tone;
     const toneNames = this.normalizeToneList(targetTone);
     const primaryDef = getInstrumentDefinition(toneNames[0]);
@@ -805,12 +879,15 @@ export class AudioEngine {
     const midi = noteNameToMidi(defaultNote) ?? 60;
     const freq = Number(options.frequency) || midiToFrequency(midi);
     const sourcePreference = options.sourcePreference ?? this.sourcePreference ?? 'auto';
+    const safeOutputGain = Number.isFinite(Number(options.outputGain))
+      ? Math.max(0, Math.min(1.4, Number(options.outputGain)))
+      : 0.65;
 
     if (sourcePreference !== 'synthesized') {
-      await this.prepareTone(targetTone, {
+      await this.prepareToneWithDeadline(targetTone, {
         sourcePreference,
         ...(options.sampleSet ? { midiOriginalSampleSets: [options.sampleSet] } : {}),
-      }).catch(() => null);
+      }, 450).catch(() => null);
     }
 
     const now = context.currentTime + 0.01;
@@ -822,7 +899,7 @@ export class AudioEngine {
           tone: targetTone,
           ...(options.sampleSet ? { engine: 'sampler', sampleSet: options.sampleSet } : {}),
           sourcePreference,
-          outputGain: options.outputGain ?? 0.65,
+          outputGain: safeOutputGain,
           reverb: options.reverb ?? true,
           velocity: 0.88,
         });
@@ -834,7 +911,7 @@ export class AudioEngine {
       tone: targetTone,
       ...(options.sampleSet ? { engine: 'sampler', sampleSet: options.sampleSet } : {}),
       sourcePreference,
-      outputGain: options.outputGain ?? 0.65,
+      outputGain: safeOutputGain,
       reverb: options.reverb ?? true,
       velocity: 0.88,
     });
@@ -1101,6 +1178,12 @@ export class AudioEngine {
       return this.toneSamplerLoads.get(sampleSetId);
     }
 
+    const toneFailKey = `tone:${sampleSetId}`;
+    const lastToneFailure = this.failedSampleLoads.get(toneFailKey) ?? 0;
+    if (Date.now() - lastToneFailure < 30000) {
+      return null;
+    }
+
     this.init();
     const sampleConfig = SAMPLE_LIBRARY_CONFIG[sampleSetId];
     const resolvedSampleConfig = sampleConfig ?? (
@@ -1154,6 +1237,7 @@ export class AudioEngine {
       return sampler;
     })().catch((error) => {
       this.toneSamplerLoads.delete(sampleSetId);
+      this.failedSampleLoads.set(toneFailKey, Date.now());
       throw error;
     });
 
@@ -1210,22 +1294,35 @@ export class AudioEngine {
     }
 
     const noteVelocity = clamp(Number(config.velocity ?? DEFAULT_RENDER_CONFIG.velocity) || 0, 0.001, 1);
-    const outputGain = clamp(Number(config.outputGain) || 0, 0, 1.4);
+    const rawGain = Number.isFinite(Number(config.outputGain))
+      ? Number(config.outputGain)
+      : DEFAULT_RENDER_CONFIG.outputGain;
+    const outputGain = clamp(rawGain, 0, 1.4);
     const denseGain = Math.max(Number(config.denseGainScale) || 1, DENSE_NOTE_GAIN_FLOOR);
     const instrumentGain = Math.max(Number(config.layerGain) || 1, 0);
     const velocity = clamp(noteVelocity * outputGain * denseGain * instrumentGain, 0.001, 1);
     const releaseDuration = Math.max(Number(config.release) || 0.28, 0.02);
-    const stopTime = startTime + Math.max(noteDuration, 0.02) + releaseDuration;
+    const safeStartTime = Math.max(startTime, context.currentTime + 0.002);
+    const stopTime = safeStartTime + Math.max(noteDuration, 0.02) + releaseDuration;
     const noteName = midiToNoteName(frequencyToMidi(safeFrequency));
 
-    sampler.triggerAttackRelease(noteName, Math.max(noteDuration, 0.02), startTime, velocity);
+    try {
+      if (voiceMeta.mode === 'live') {
+        sampler.triggerAttack(noteName, safeStartTime, velocity);
+      } else {
+        sampler.triggerAttackRelease(noteName, Math.max(noteDuration, 0.02), safeStartTime, velocity);
+      }
+    } catch (error) {
+      console.warn(`Tone.Sampler voice trigger failed for "${config.sampleSet}". Falling back.`, error);
+      return null;
+    }
 
     const voice = {
       sourceType: TONE_SAMPLER_SOURCE,
       mode: voiceMeta.mode ?? 'scheduled',
       importance: voiceMeta.importance ?? 0,
       liveVoiceKey: voiceMeta.liveVoiceKey ?? null,
-      startTime,
+      startTime: safeStartTime,
       endTime: voiceMeta.endTime ?? stopTime,
       stopTime,
       releaseAt: null,
@@ -1248,22 +1345,35 @@ export class AudioEngine {
     }
 
     const noteVelocity = clamp(Number(config.velocity ?? DEFAULT_RENDER_CONFIG.velocity) || 0, 0.001, 1);
-    const outputGain = clamp(Number(config.outputGain) || 0, 0, 1.4);
+    const rawGain = Number.isFinite(Number(config.outputGain))
+      ? Number(config.outputGain)
+      : DEFAULT_RENDER_CONFIG.outputGain;
+    const outputGain = clamp(rawGain, 0, 1.4);
     const denseGain = Math.max(Number(config.denseGainScale) || 1, DENSE_NOTE_GAIN_FLOOR);
     const instrumentGain = Math.max(Number(config.layerGain) || 1, 0);
     const velocity = clamp(noteVelocity * outputGain * denseGain * instrumentGain, 0.001, 1);
     const releaseDuration = Math.max(Number(config.release) || 0.35, 0.02);
-    const stopTime = startTime + Math.max(noteDuration, 0.02) + releaseDuration;
+    const safeStartTime = Math.max(startTime, context.currentTime + 0.002);
+    const stopTime = safeStartTime + Math.max(noteDuration, 0.02) + releaseDuration;
     const noteName = midiToNoteName(frequencyToMidi(safeFrequency));
 
-    synth.triggerAttackRelease(noteName, Math.max(noteDuration, 0.02), startTime, velocity);
+    try {
+      if (voiceMeta.mode === 'live') {
+        synth.triggerAttack(noteName, safeStartTime, velocity);
+      } else {
+        synth.triggerAttackRelease(noteName, Math.max(noteDuration, 0.02), safeStartTime, velocity);
+      }
+    } catch (error) {
+      console.warn(`Tone.PolySynth voice trigger failed for "${config.tone}". Falling back.`, error);
+      return null;
+    }
 
     const voice = {
       sourceType: TONE_POLYSYNTH_SOURCE,
       mode: voiceMeta.mode ?? 'scheduled',
       importance: voiceMeta.importance ?? 0,
       liveVoiceKey: voiceMeta.liveVoiceKey ?? null,
-      startTime,
+      startTime: safeStartTime,
       endTime: voiceMeta.endTime ?? stopTime,
       stopTime,
       releaseAt: null,
@@ -1733,6 +1843,13 @@ export class AudioEngine {
       tone: toneName,
     };
 
+    if (resolved.outputGain === undefined || resolved.outputGain === null || !Number.isFinite(Number(resolved.outputGain))) {
+      resolved.outputGain = DEFAULT_RENDER_CONFIG.outputGain;
+    }
+    if (resolved.velocity === undefined || resolved.velocity === null || !Number.isFinite(Number(resolved.velocity))) {
+      resolved.velocity = DEFAULT_RENDER_CONFIG.velocity;
+    }
+
     const effectivePreference = normalized.sourcePreference ?? this.sourcePreference ?? 'auto';
     if (effectivePreference === 'synthesized' && resolved.engine === 'sampler') {
       resolved.engine = 'synth';
@@ -1837,6 +1954,12 @@ export class AudioEngine {
       return this.sampleSetLoads.get(sampleSetId);
     }
 
+    const sampleFailKey = `sample:${sampleSetId}`;
+    const lastSampleFailure = this.failedSampleLoads.get(sampleFailKey) ?? 0;
+    if (Date.now() - lastSampleFailure < 30000) {
+      return null;
+    }
+
     const sampleConfig = SAMPLE_LIBRARY_CONFIG[sampleSetId];
     if (!sampleConfig) {
       if (!String(sampleSetId).startsWith('gm:')) {
@@ -1905,6 +2028,7 @@ export class AudioEngine {
       })
       .catch((error) => {
         this.sampleSetLoads.delete(sampleSetId);
+        this.failedSampleLoads.set(sampleFailKey, Date.now());
         console.warn(`Sampler load failed for "${sampleSetId}". Falling back to synth.`, error);
         throw error;
       });
