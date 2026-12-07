@@ -1,0 +1,50 @@
+/dist
+/dist-gh
+/dist-fb
+/build
+/.tmp
+__pycache__/
+*.pyc
+node_modules
+
+# Local test output and developer logs
+test-results/
+playwright-report/
+blob-report/
+*.log
+error-context.md
+**/error-context.md
+
+# local env files
+.env
+.env.*
+!.env.example
+
+# Firebase generated cache and emulator files
+.firebase/*.cache
+.firebase/emulators/
+.firebase/logs/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
+# AI Studio and IDE temporary artifacts
+.aistudio/
+.idx/
+.firebase/*.md
+*.lnk
+
+# Unused alternative package manager locks
+bun.lock
+bun.lockb
+
+# Editor swap and backup files
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Firebase Admin credentials must stay outside the repository.
+*-firebase-adminsdk-*.json
+firebase-admin*.json
+service-account*.json

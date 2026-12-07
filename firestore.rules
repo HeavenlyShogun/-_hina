@@ -1,0 +1,230 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function owner(uid) { return signedIn() && request.auth.uid == uid; }
+    function allowedAppId(appId) {
+      return appId in ['universe-rhythm-recorder', 'hina-test'];
+    }
+    function validReferenceItem(item) {
+      return item is map
+        && (!item.keys().hasAny(['url'])
+          || item.url == null
+          || item.url == ''
+          || (item.url is string && item.url.size() <= 2048 && item.url.matches('^https?://.*')));
+    }
+    function validReferences() {
+      return !request.resource.data.keys().hasAny(['references'])
+        || request.resource.data.references == null
+        || (request.resource.data.references is list
+          && request.resource.data.references.size() <= 8
+          && (request.resource.data.references.size() < 1 || validReferenceItem(request.resource.data.references[0]))
+          && (request.resource.data.references.size() < 2 || validReferenceItem(request.resource.data.references[1]))
+          && (request.resource.data.references.size() < 3 || validReferenceItem(request.resource.data.references[2]))
+          && (request.resource.data.references.size() < 4 || validReferenceItem(request.resource.data.references[3]))
+          && (request.resource.data.references.size() < 5 || validReferenceItem(request.resource.data.references[4]))
+          && (request.resource.data.references.size() < 6 || validReferenceItem(request.resource.data.references[5]))
+          && (request.resource.data.references.size() < 7 || validReferenceItem(request.resource.data.references[6]))
+          && (request.resource.data.references.size() < 8 || validReferenceItem(request.resource.data.references[7])));
+    }
+    function validTitle() {
+      return request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 120;
+    }
+    function optionalNumber(field, minValue, maxValue) {
+      return !request.resource.data.keys().hasAny([field])
+        || request.resource.data[field] == null
+        || (request.resource.data[field] is number
+          && request.resource.data[field] >= minValue
+          && request.resource.data[field] <= maxValue);
+    }
+    function optionalString(field, maxSize) {
+      return !request.resource.data.keys().hasAny([field])
+        || request.resource.data[field] == null
+        || (request.resource.data[field] is string && request.resource.data[field].size() <= maxSize);
+    }
+    function optionalBool(field) {
+      return !request.resource.data.keys().hasAny([field])
+        || request.resource.data[field] == null
+        || request.resource.data[field] is bool;
+    }
+    function optionalMap(field) {
+      return !request.resource.data.keys().hasAny([field])
+        || request.resource.data[field] == null
+        || request.resource.data[field] is map;
+    }
+    function optionalList(field, maxSize) {
+      return !request.resource.data.keys().hasAny([field])
+        || request.resource.data[field] == null
+        || (request.resource.data[field] is list && request.resource.data[field].size() <= maxSize);
+    }
+    function optionalTimestamp(field) {
+      return !request.resource.data.keys().hasAny([field])
+        || request.resource.data[field] == null
+        || request.resource.data[field] is timestamp;
+    }
+    function validScore() {
+      return request.resource.data.keys().hasAll(['title', 'updatedAt', 'content', 'ownerUid'])
+        && validTitle()
+        && (request.resource.data.content is string || request.resource.data.content is map)
+        && request.resource.data.updatedAt == request.time
+        && optionalNumber('bpm', 20, 300)
+        && optionalNumber('timeSigNum', 1, 16)
+        && optionalNumber('timeSigDen', 1, 32)
+        && optionalNumber('charResolution', 1, 64)
+        && optionalNumber('globalKeyOffset', -24, 24)
+        && optionalNumber('vol', 0, 2)
+        && optionalNumber('resolution', 1, 9600)
+        && optionalNumber('articulationRatio', 0, 4)
+        && optionalString('tone', 64)
+        && optionalString('scaleMode', 32)
+        && optionalString('sourceType', 32)
+        && optionalString('sourceFormat', 64)
+        && optionalString('storageFormat', 64)
+        && optionalString('version', 32)
+        && optionalString('playbackMode', 32)
+        && optionalString('compilerVersion', 80)
+        && optionalString('referenceNotes', 4000)
+        && optionalString('ownerUid', 160)
+        && optionalString('publicId', 600)
+        && optionalString('publicStoragePath', 600)
+        && optionalString('privateScoreId', 300)
+        && optionalString('migratedFromUid', 160)
+        && optionalString('originalScoreId', 300)
+        && optionalBool('reverb')
+        && optionalBool('isPublic')
+        && optionalMap('accidentals')
+        && optionalMap('contentStorage')
+        && optionalMap('instrumentConfig')
+        && optionalList('references', 8)
+        && validReferences()
+        && optionalTimestamp('sharedAt');
+    }
+    function validSummary() {
+      return request.resource.data.keys().hasAll(['title', 'updatedAt', 'contentLength', 'ownerUid'])
+        && validTitle()
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.contentLength is number
+        && request.resource.data.contentLength >= 0
+        && request.resource.data.contentLength <= 20 * 1024 * 1024
+        && optionalNumber('bpm', 20, 300)
+        && optionalNumber('timeSigNum', 1, 16)
+        && optionalNumber('timeSigDen', 1, 32)
+        && optionalNumber('charResolution', 1, 64)
+        && optionalNumber('globalKeyOffset', -24, 24)
+        && optionalNumber('copiedCount', 0, 1000000000)
+        && optionalString('sourceType', 32)
+        && optionalString('sourceFormat', 64)
+        && optionalString('storageFormat', 64)
+        && optionalString('version', 32)
+        && optionalString('playbackMode', 32)
+        && optionalString('scaleMode', 32)
+        && optionalString('tone', 64)
+        && optionalString('referenceNotes', 4000)
+        && optionalString('compilerVersion', 80)
+        && optionalString('ownerUid', 160)
+        && optionalString('publicId', 600)
+        && optionalString('publicStoragePath', 600)
+        && optionalString('privateScoreId', 300)
+        && optionalString('migratedFromUid', 160)
+        && optionalString('originalScoreId', 300)
+        && optionalBool('reverb')
+        && optionalBool('isPublic')
+        && optionalMap('accidentals')
+        && optionalMap('contentStorage')
+        && optionalMap('instrumentConfig')
+        && optionalList('references', 8)
+        && validReferences()
+        && optionalTimestamp('sharedAt');
+    }
+    function immutableOwnerFields() {
+      return request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.get('createdAt', null) == resource.data.get('createdAt', null);
+    }
+    function copyLedgerPath(appId, scoreId, uid) {
+      return /databases/$(database)/documents/artifacts/$(appId)/publicScoreSummaries/$(scoreId)/copies/$(uid);
+    }
+    function validCopyCounterUpdate(appId, scoreId) {
+      return signedIn()
+        && resource.data.isPublic == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['copiedCount', 'updatedAt'])
+        && request.resource.data.copiedCount == resource.data.get('copiedCount', 0) + 1
+        && request.resource.data.updatedAt == request.time
+        && !exists(copyLedgerPath(appId, scoreId, request.auth.uid))
+        && existsAfter(copyLedgerPath(appId, scoreId, request.auth.uid));
+    }
+
+    match /artifacts/{appId}/users/{uid}/scores/{scoreId} {
+      allow read, delete: if allowedAppId(appId) && owner(uid);
+      allow create: if allowedAppId(appId) && owner(uid) && request.resource.data.ownerUid == uid
+        && request.resource.data.createdAt == request.time && validScore();
+      allow update: if allowedAppId(appId) && owner(uid) && request.resource.data.ownerUid == uid
+        && immutableOwnerFields() && validScore();
+    }
+    match /artifacts/{appId}/users/{uid}/scoreSummaries/{summaryId} {
+      allow read, delete: if allowedAppId(appId) && owner(uid);
+      allow create: if allowedAppId(appId) && owner(uid) && request.resource.data.ownerUid == uid
+        && request.resource.data.createdAt == request.time && validSummary();
+      allow update: if allowedAppId(appId) && owner(uid) && request.resource.data.ownerUid == uid
+        && immutableOwnerFields() && validSummary();
+    }
+    match /artifacts/{appId}/users/{uid}/migrations/{migrationId} {
+      allow read, delete: if allowedAppId(appId) && owner(uid);
+      allow create, update: if allowedAppId(appId) && owner(uid)
+        && request.resource.data.targetUid == uid
+        && request.resource.data.status in ['pending', 'in_progress', 'completed', 'failed'];
+    }
+    match /artifacts/{appId}/users/{uid}/accountDeletions/{deletionId} {
+      allow read, delete: if allowedAppId(appId) && owner(uid);
+      allow create, update: if allowedAppId(appId) && owner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.state in [
+          'preflight',
+          'reauth_required',
+          'pending',
+          'deleting_firestore',
+          'deleting_storage',
+          'storage_cleanup_pending',
+          'deleting_auth',
+          'completed',
+          'failed'
+        ];
+    }
+    match /artifacts/{appId}/publicScores/{scoreId} {
+      allow read: if allowedAppId(appId) && resource.data.isPublic == true;
+      allow create: if allowedAppId(appId) && signedIn() && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.isPublic == true && request.resource.data.createdAt == request.time && validScore();
+      allow update: if allowedAppId(appId) && signedIn() && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && immutableOwnerFields() && request.resource.data.isPublic == true && validScore();
+      allow delete: if allowedAppId(appId) && signedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+    match /artifacts/{appId}/publicScoreSummaries/{scoreId} {
+      allow read: if allowedAppId(appId) && resource.data.isPublic == true;
+      allow create: if allowedAppId(appId) && signedIn() && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.isPublic == true && request.resource.data.createdAt == request.time
+        && request.resource.data.get('copiedCount', 0) == 0 && validSummary();
+      allow update: if allowedAppId(appId) && ((signedIn() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && immutableOwnerFields()
+          && request.resource.data.get('copiedCount', 0) == resource.data.get('copiedCount', 0)
+          && request.resource.data.isPublic == true && validSummary())
+        || validCopyCounterUpdate(appId, scoreId));
+      allow delete: if allowedAppId(appId) && signedIn() && resource.data.ownerUid == request.auth.uid;
+
+      match /copies/{uid} {
+        function parentIsPublic() {
+          return get(/databases/$(database)/documents/artifacts/$(appId)/publicScoreSummaries/$(scoreId)).data.isPublic == true;
+        }
+        allow read: if allowedAppId(appId) && owner(uid);
+        allow create: if allowedAppId(appId) && owner(uid) && parentIsPublic()
+          && request.resource.data.keys().hasOnly(['copiedAt'])
+          && request.resource.data.copiedAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
