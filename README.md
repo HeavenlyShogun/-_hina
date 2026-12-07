@@ -1,9 +1,9 @@
 # 《Universe rhythm recorder》風物之詩琴演奏與譜面架構系統 (`_hina`)
 
-線上正式端：https://guilty-corn.web.app  
-鏡像預覽端：https://heavenlyshogun.github.io/-_hina/  
+線上正式端：https://guilty-corn.web.app
+鏡像預覽端：https://heavenlyshogun.github.io/-_hina/
 
-《Universe rhythm recorder》是一套結合 **Web 精簡三大分頁音樂工作台** 與 **ESP32 + PAM8403 完整音域四聲部和弦實體音樂盒** 的軟硬體整合專案。系統以深空星象為視覺主題，開啟即直接進入工作區（免阻擋式歡迎頁、本機離線優先、支援頂部一鍵淡化星空背景欣賞模式），提供 21 鍵自然音階與單鍵 `#` 升半音即時演奏、獨奏與固定 5 槽位樂團合奏、MIDI／MusicXML／JSON 匯入與標準 `.mid`／ESP32 完整音域四聲部和弦 `.txt`／JSON 備份匯出，並支援一鍵 Google 登入同步雲端曲庫、公開分享連結與批次上傳全部 47 首內建及本機譜面。
+《Universe rhythm recorder》是一套結合 **Web Universe Music Studio 全息三大工作區音樂工作台** 與 **ESP32 + PAM8403 完整音域四聲部和弦實體音樂盒** 的軟硬體整合專案。系統以星際深藍 × 電光青 × 靛紫為核心視覺，開啟即直接進入工作區（免阻擋式歡迎頁、本機離線優先、支援頂部一鍵淡化星空背景欣賞模式與 `prefers-reduced-motion`），提供 21 鍵透明玻璃全息琴鍵與 44×44 CSS px 單鍵 `#` 升半音即時演奏、獨奏與固定 5 槽位樂團合奏、MIDI／MusicXML／JSON 匯入與標準 `.mid`／ESP32 完整音域四聲部和弦 `.txt`／JSON 備份匯出，並支援一鍵 Google 登入同步雲端曲庫、前端即時標題搜尋、公開分享連結與批次上傳全部 47 首內建及本機譜面。
 
 ---
 
@@ -11,17 +11,17 @@
 
 ### 1. 網頁端工作台（React 19 + Vite 7 + Tone.js + Firebase）
 - **統一事件模型（Canonical Event Schema）**：以不可變 Canonical Runtime Events 為播放核心，支援 Slim V3.2（`3.2-ultra-slim`）、低階 `midi-file` MIDI 往返轉檔與 MusicXML / MXL 匯入（含 Zip Bomb 與 CRC32 防護），並支援完整 0–127 MIDI 音域高音播放。
-- **頂部單列導覽 ＋ 精簡三大分頁工作區**（切換分頁不中斷播放）：
-  1. **演奏台（`PianoRoom.jsx`）**：常駐目前曲目選單與自訂鍵盤播放快捷鍵（`ActiveScoreBar.jsx`）、21 鍵互動琴鍵與每鍵角落單鍵 `#` 升半音切換（`PianoKeys.jsx`）、唯一主播放列（`DynamicTransport.jsx`）、獨奏與固定 5 槽位樂團編制（`InstrumentSelector.jsx`）、精簡 BPM／拍號／全域移調／主音量／試聽音色控制面板（`ControlPanel.jsx`），以及可折疊的 Web MIDI 外接鍵盤（`MidiInputPanel.jsx`）與播放排程歌單（`PlaylistManager.jsx`）。
-  2. **匯入匯出（`ImportExportHub.jsx`，軟硬介接樞紐）**：左欄單一拖放框支援 `.mid / .midi`、`.musicxml / .xml / .mxl`（多檔自動合併）與 `.json` 匯入，單檔即載即聽；右欄主打 **匯出標準 MIDI（`.mid`）**、專供 ESP32 SD 卡讀取的 **匯出完整音域四聲部和弦 `.txt`（預設 `NOTE1+NOTE2+NOTE3,DURATION_MS,GAP_MS`，最多 4 聲部並支援切換舊版單音相容與依曲名自動命名）**、**下載 JSON 備份**與**一鍵上傳全部本機譜面**。
-  3. **雲端曲庫（`ScoreLibrary.jsx`）**：全寬雙欄介面，提供一鍵 Google 登入、目前譜面儲存與公開分享連結（`?scoreId=` 複製與取消公開）、**一鍵上傳全部本機譜面**（自動合併 47 首內建曲庫與本機暫存檔，附即時進度條、穩定 ID 去重與 200 筆曲庫上限）、我的雲端樂譜與玩家共享曲庫。
+- **頂部星際導覽列 ＋ Universe Music Studio 三大工作區**（切換工作區不中斷播放）：
+  1. **演奏台 — Cosmic Performance Stage（`PianoRoom.jsx`）**：常駐目前曲目選單與自訂鍵盤播放快捷鍵（`ActiveScoreBar.jsx`）；主播放列（`DynamicTransport.jsx`）置於琴鍵正上方；21 鍵透明玻璃全息琴鍵（`PianoKeys.jsx`）為視覺主角，具即時按鍵能量脈衝與 44×44 CSS px 單鍵 `#` 升半音觸控區；常駐獨奏與固定 5 槽位樂團編制（`InstrumentSelector.jsx`）；BPM／拍號／全域移調／主音量收納於「進階演奏設定」（`ControlPanel.jsx`），並保留單層可展開之 Web MIDI 外接鍵盤（`MidiInputPanel.jsx`）與播放排程歌單（`PlaylistManager.jsx`）。
+  2. **匯入匯出 — Galactic Data Hub（`ImportExportHub.jsx`，軟硬介接樞紐）**：左欄單一拖放框支援 `.mid / .midi`、`.musicxml / .xml / .mxl`（多檔自動合併）與 `.json` 匯入，單檔即載即聽；右欄主打 **匯出標準 MIDI（`.mid`）**、專供 ESP32 SD 卡讀取的 **匯出完整音域四聲部和弦 `.txt`（預設 `NOTE1+NOTE2+NOTE3,DURATION_MS,GAP_MS`，最多 4 聲部並支援切換舊版單音相容與依曲名自動命名）**、**下載 JSON 備份**與**一鍵上傳全部本機譜面**。
+  3. **雲端曲庫 — Universe Archive（`ScoreLibrary.jsx`）**：全寬雙欄介面，左欄提供一鍵 Google 登入、目前譜面儲存與公開分享連結（`?scoreId=` 複製與取消公開）及**一鍵上傳全部本機譜面**（自動合併 47 首內建曲庫與本機暫存檔，附即時進度條、穩定 ID 去重與 200 筆曲庫上限）；右欄提供我的樂譜、玩家共享分頁與**純前端即時標題搜尋**（涵蓋已載入之最多 200 筆曲目）。
 - **本機離線優先與資安防護**：
   - 未登入或離線時完全不阻擋演奏、MIDI／MusicXML／JSON 匯入與 MIDI／ESP32 `.txt`／JSON 匯出，且無紅色報錯遮罩。
   - 雲端寫入前自動執行 `firestore.rules` 欄位邊界清洗與壓縮 JSON 序列化；參考連結強制 `http:` / `https:` 白名單防 XSS；超過 500 KB 之公開大譜面隔離存放於獨立公開 Storage 路徑。
 
 ### 2. 硬體端播放器（ESP32 DevKit + PAM8403 雙喇叭 + 實體三鍵）
 - **主力方案（v4.2 完整音域和弦三鍵脫機版）**：`外接硬體資訊/06_universe_rhythm_pam8403_all_in_one/06_universe_rhythm_pam8403_all_in_one.ino`
-  - **v4.2 升級重點（2026-12-06）**：升級 22.05 kHz 256 點正弦查找表（`sineLUT`）4 聲部即時和弦 DAC 混音引擎（相容 `NOTE1+NOTE2,DUR,GAP` 與舊版單音 `.txt`）、預設關閉強制降八度完整重現 MIDI 原音域並於 `> 3500 Hz` 自動關閉二次泛音防混疊、並將左右實體切歌按鈕改接至更易辨識的 `GPIO 13` / `GPIO 4`（保留序列埠換行符防護與 10ms 淡出防爆音）。
+  - **v4.2 升級重點**：22.05 kHz 256 點正弦查找表（`sineLUT`）4 聲部即時和弦 DAC 混音引擎（相容 `NOTE1+NOTE2,DUR,GAP` 與舊版單音 `.txt`）、預設關閉強制降八度完整重現 MIDI 原音域並於 `> 3500 Hz` 自動關閉二次泛音防混疊、左右實體切歌按鈕定案為 `GPIO 13` / `GPIO 4`（保留序列埠換行符防護與 10ms 淡出防爆音）。
   - **PAM8403 功放模組**：`power+` ➔ `5V (VIN)`、`power-` ➔ `GND`、`in L` ➔ `GPIO 25`、`in G` ➔ `GND`、`in R` ➔ `GPIO 26`（`lout-` 與 `rout-` 各自獨立接 4Ω 3W 雙喇叭，嚴禁接地）。
   - **SSD1306 OLED（0.96 吋 I2C）**：`VCC` ➔ `3V3`、`GND` ➔ `GND`、`SDA` ➔ `GPIO 21`、`SCL` ➔ `GPIO 32`。
   - **MicroSD 讀卡模組（VSPI）**：`VCC` ➔ `5V`、`GND` ➔ `GND`、`CS` ➔ `GPIO 5`、`SCK` ➔ `GPIO 18`、`MISO` ➔ `GPIO 19`、`MOSI` ➔ `GPIO 23`。
@@ -52,7 +52,7 @@ npm.cmd ci
 # 啟動本機開發伺服器（預設埠號 3000）
 npm.cmd run dev
 
-# 執行靜態檢查（ESLint）與全部 101 項單元測試
+# 執行靜態檢查（ESLint）與全部單元測試
 npm.cmd run lint
 
 # 建置 Firebase Hosting (dist-fb) 與 GitHub Pages (dist-gh)
@@ -64,8 +64,9 @@ npx firebase deploy --only firestore:rules,firestore:indexes,hosting --project g
 ```
 
 ### 3. 目錄與文件索引
-- **工作交接與檔案對照表**：`專案記憶/工作接續記憶.md`（即 `交接.md`）
-- **專案記憶總索引（10 份主題記憶）**：`專案記憶/00_專案記憶索引.md`
+- **工作交接與檔案對照表**：`交接.md`（與 `專案記憶/工作接續記憶.md` 同步）
+- **專案記憶總索引（新人必讀軟體全大綱）**：`專案記憶/00_專案記憶索引.md`
+- **Universe UI 相容性審核報告**：`docs/reviews/UNIVERSE_UI_AUDIT_2026-12-07.md`
 - **外接硬體與 ESP32 韌體索引**：`外接硬體資訊/00_外接硬體資訊索引.md`
 - **正式資料規格與遷移手冊**：`docs/score-schema-and-migration.md`
 - **公開發布治理檢查清單**：`docs/RELEASE_POLICY_CHECKLIST.md`

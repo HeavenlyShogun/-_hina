@@ -42,9 +42,10 @@ const ActiveScoreBar = memo(({
 
   return (
     <div
+      id="active-score-bar"
       data-ui-panel="true"
       onPointerDown={onPanelPointerDown}
-      className="z-30 mt-4 w-full max-w-6xl px-3 sm:px-4"
+      className="universe-scorebar z-30 mt-4 w-full max-w-[96rem] px-3 sm:px-4"
     >
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-700/60 bg-[#0F172A]/70 px-4 py-3 font-sans backdrop-blur-md lg:flex-row lg:items-center lg:justify-between">
         <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center">

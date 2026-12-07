@@ -458,8 +458,13 @@ const ImportExportHub = memo(({
       aria-labelledby="workspace-tab-io"
       data-ui-panel="true"
       onPointerDown={onPanelPointerDown}
-      className="z-20 mt-4 w-full max-w-6xl px-3 font-sans sm:px-4"
+      className="universe-workspace universe-data-hub z-20 mt-4 w-full max-w-[96rem] px-3 font-sans sm:px-4"
     >
+      <div className="workspace-identity">
+        <span className="workspace-kicker">GALACTIC DATA HUB</span>
+        <h2>譜面資料交換站</h2>
+        <p>將不同格式的樂譜帶進你的音樂宇宙，或匯出至其他裝置</p>
+      </div>
       <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
         <div
           id="converter"

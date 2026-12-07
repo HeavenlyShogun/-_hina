@@ -38,7 +38,7 @@ const AppHeader = memo(({
   }, [activeTab, onTabChange]);
 
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-slate-700/60 bg-[#0B1120]/70 text-slate-100 backdrop-blur-md">
+    <header className="universe-topbar sticky top-0 z-40 w-full border-b border-slate-700/60 bg-[#0B1120]/70 text-slate-100 backdrop-blur-md">
       <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:flex-nowrap">
         <div className="flex shrink-0 items-center gap-2.5">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/10 text-sky-300">
@@ -53,7 +53,7 @@ const AppHeader = memo(({
           role="tablist"
           aria-label="工作區分頁"
           onKeyDown={handleTabKeyDown}
-          className="order-3 flex w-full items-center justify-center gap-1 rounded-xl border border-slate-800 bg-slate-950/75 p-1 sm:order-2 sm:w-auto"
+          className="universe-nav order-3 flex w-full items-center justify-center gap-1 rounded-xl border border-slate-800 bg-slate-950/75 p-1 sm:order-2 sm:w-auto"
         >
           {WORKSPACE_TABS.map((tab) => {
             const Icon = tab.icon;

@@ -32,7 +32,7 @@ const PianoRoom = memo(({
   playlist = {},
   onAddDefaultsToPlaylist,
 }) => {
-  const midiDeviceCount = Array.isArray(midiInput?.inputs) ? midiInput.inputs.length : 0;
+  const midiDeviceCount = Array.isArray(midiInput?.devices) ? midiInput.devices.length : 0;
   const playlistCount = Array.isArray(playlist?.queue) ? playlist.queue.length : 0;
 
   return (
@@ -40,8 +40,24 @@ const PianoRoom = memo(({
       id="workspace-panel-stage"
       role="tabpanel"
       aria-labelledby="workspace-tab-stage"
-      className="flex w-full scroll-mt-6 flex-col items-center"
+      className="universe-workspace universe-stage-workspace flex w-full scroll-mt-6 flex-col items-center"
     >
+      <div className="universe-stage-heading" data-ui-panel="true" aria-hidden="true">
+        <span className="workspace-kicker">COSMIC PERFORMANCE STAGE</span>
+        <span className="stage-heading-note">21-KEY HOLOGRAPHIC LYRE</span>
+      </div>
+
+      <div className="universe-transport-wrap">
+        <DynamicTransport
+          title={scoreTitle}
+          queue={queue}
+          currentIndex={currentQueueIndex}
+          onSelectQueueItem={onSelectQueueItem}
+          bpm={bpm}
+          onPanelPointerDown={onPanelPointerDown}
+        />
+      </div>
+
       <PianoKeys
         activeKeys={activeKeys}
         accidentals={accidentals}
@@ -55,17 +71,8 @@ const PianoRoom = memo(({
 
       <div
         id="rhythm-controls"
-        className="relative z-20 mt-4 flex w-full max-w-6xl scroll-mt-6 flex-col gap-4 px-3 sm:mt-5 sm:px-4"
+        className="universe-support-controls relative z-20 mt-5 flex w-full max-w-[96rem] scroll-mt-6 flex-col gap-4 px-3 sm:mt-6 sm:px-4"
       >
-        <DynamicTransport
-          title={scoreTitle}
-          queue={queue}
-          currentIndex={currentQueueIndex}
-          onSelectQueueItem={onSelectQueueItem}
-          bpm={bpm}
-          onPanelPointerDown={onPanelPointerDown}
-        />
-
         <div id="performance-setup" className="scroll-mt-6" data-ui-panel="true" onPointerDown={onPanelPointerDown}>
           <InstrumentSelector
             disabled={isBusy || isPlaying}
@@ -76,9 +83,18 @@ const PianoRoom = memo(({
           />
         </div>
 
-        <ControlPanel embedded uiMode={uiMode} onPanelPointerDown={onPanelPointerDown} />
+        <details className="universe-advanced-panel group" data-ui-panel="true" onPointerDown={onPanelPointerDown}>
+          <summary className="universe-advanced-summary">
+            <span>進階演奏設定</span>
+            <span className="advanced-summary-meta tabular-nums">{bpm} BPM · 拍號 · 移調 · 主音量</span>
+            <ChevronDown size={16} className="advanced-summary-chevron" />
+          </summary>
+          <div className="universe-advanced-content">
+            <ControlPanel embedded uiMode={uiMode} onPanelPointerDown={onPanelPointerDown} />
+          </div>
+        </details>
 
-        <div className="grid gap-3 font-sans">
+        <div className="universe-optional-tools grid gap-3 font-sans">
           <details
             data-ui-panel="true"
             onPointerDown={onPanelPointerDown}

@@ -1,4 +1,4 @@
-import React, { memo, useState } from 'react';
+import React, { memo, useMemo, useState } from 'react';
 import {
   Check,
   Cloud,
@@ -10,10 +10,12 @@ import {
   LogIn,
   LogOut,
   Save,
+  Search,
   Share2,
   Trash2,
   UploadCloud,
   Users,
+  X,
 } from 'lucide-react';
 import { KEY_OPTIONS } from '../constants/music';
 
@@ -68,12 +70,18 @@ const ScoreLibrary = memo(({
   cloudError = '',
 }) => {
   const [activeTab, setActiveTab] = useState('mine');
+  const [searchQuery, setSearchQuery] = useState('');
   const [confirmingClearAll, setConfirmingClearAll] = useState(false);
   const [confirmingDeleteAccount, setConfirmingDeleteAccount] = useState(false);
   const [copiedShareUrl, setCopiedShareUrl] = useState(false);
 
   const isSignedIn = Boolean(user && !user.isAnonymous && cloudStatus === 'ready');
-  const visibleScores = activeTab === 'public' ? publicScores : savedScores;
+  const rawVisibleScores = activeTab === 'public' ? publicScores : savedScores;
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleScores = useMemo(() => {
+    if (!normalizedQuery) return rawVisibleScores;
+    return rawVisibleScores.filter((item) => String(item?.title ?? '').toLowerCase().includes(normalizedQuery));
+  }, [rawVisibleScores, normalizedQuery]);
 
   const handleTabKeyDown = (event) => {
     const tabs = ['mine', 'public'];
@@ -112,7 +120,7 @@ const ScoreLibrary = memo(({
         : null;
 
   return (
-    <div className="grid gap-6 font-sans lg:grid-cols-[380px_minmax(0,1fr)] lg:items-start">
+    <div className="universe-library-grid grid gap-6 font-sans lg:grid-cols-[380px_minmax(0,1fr)] lg:items-start">
       {/* 左欄：Google 帳號、目前曲目存雲端／公開分享與一鍵批次同步 */}
       <div className="flex flex-col gap-4 rounded-2xl border border-slate-700/60 bg-[#0F172A]/72 p-5 backdrop-blur-md">
         <div>
@@ -397,6 +405,36 @@ const ScoreLibrary = memo(({
           </div>
         ) : null}
 
+        <div className="mb-3 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative flex-1">
+            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="搜尋已載入曲目名稱..."
+              aria-label="搜尋已載入曲目名稱"
+              className="universe-library-search h-10 w-full rounded-xl border border-slate-700/80 bg-slate-950/75 pl-9 pr-9 text-xs text-slate-100 placeholder:text-slate-400 outline-none focus:border-cyan-400/70"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="清除搜尋"
+                title="清除搜尋"
+                className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800/80 hover:text-slate-100"
+              >
+                <X size={13} />
+              </button>
+            ) : null}
+          </div>
+          <div className="shrink-0 text-[11px] text-slate-400 tabular-nums">
+            {normalizedQuery
+              ? `符合 ${visibleScores.length} / ${rawVisibleScores.length} 首（已載入上限 200 筆）`
+              : `已載入 ${rawVisibleScores.length} 首（上限 200 筆）`}
+          </div>
+        </div>
+
         <div
           id="cloud-library-panel"
           role="tabpanel"
@@ -407,16 +445,20 @@ const ScoreLibrary = memo(({
           {visibleScores.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-800 px-4 py-12 text-center">
               <div className="text-xs font-semibold text-slate-300">
-                {activeTab === 'public'
-                  ? '目前尚無公開共享譜面'
-                  : isSignedIn
-                    ? '尚未儲存任何個人雲端譜面'
-                    : '登入 Google 帳號後即可檢視個人雲端譜面'}
+                {normalizedQuery
+                  ? `找不到符合「${searchQuery.trim()}」的曲目`
+                  : activeTab === 'public'
+                    ? '目前尚無公開共享譜面'
+                    : isSignedIn
+                      ? '尚未儲存任何個人雲端譜面'
+                      : '登入 Google 帳號後即可檢視個人雲端譜面'}
               </div>
               <div className="mt-1.5 text-xs text-slate-500">
-                {activeTab === 'public'
-                  ? '在左側點擊「公開分享連結」，公開譜面就會顯示在此。'
-                  : '在左側點擊「存入我的雲端」或「上傳全部本機譜面」即可開始備份。'}
+                {normalizedQuery
+                  ? '搜尋範圍僅涵蓋目前已載入的曲目（最多 200 筆），可清除關鍵字檢視完整清單。'
+                  : activeTab === 'public'
+                    ? '在左側點擊「公開分享連結」，公開譜面就會顯示在此。'
+                    : '在左側點擊「存入我的雲端」或「上傳全部本機譜面」即可開始備份。'}
               </div>
             </div>
           ) : (

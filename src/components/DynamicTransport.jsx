@@ -97,7 +97,7 @@ const DynamicTransport = memo(({
     <section
       data-ui-panel="true"
       onPointerDown={onPanelPointerDown}
-      className="relative z-20 w-full rounded-2xl border border-slate-700/60 bg-[#0F172A]/75 p-4 font-sans text-slate-50 shadow-[0_24px_70px_rgba(2,6,23,.38)] backdrop-blur-md sm:p-5"
+      className="universe-transport relative z-20 w-full rounded-2xl border border-slate-700/60 bg-[#0F172A]/75 p-4 font-sans text-slate-50 shadow-[0_24px_70px_rgba(2,6,23,.38)] backdrop-blur-md sm:p-5"
       aria-label="主播放控制列"
     >
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:gap-4">

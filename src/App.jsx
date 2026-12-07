@@ -15,7 +15,7 @@ import useScoreLibraryList from './hooks/useScoreLibraryList';
 import { usePlaylistQueue } from './hooks/usePlaylistQueue';
 import { useScorePlayback } from './hooks/useScorePlayback';
 import { useScoreState } from './hooks/useScoreState';
-import { APP_NAME, APP_TAGLINE } from './config/branding';
+import { APP_NAME } from './config/branding';
 import {
   applyScoreSettingsToJsonContent,
   createScoreDocument,
@@ -1118,13 +1118,13 @@ function AppContent({
         id="main-screen"
         data-ui-mode={uiMode}
         onPointerDown={handleShellPointerDown}
-        className="app-shell relative isolate flex min-h-screen select-none flex-col items-center pb-16 font-serif text-slate-50 touch-pan-y"
+        className="app-shell universe-shell relative isolate flex min-h-screen select-none flex-col items-center pb-16 font-sans text-slate-50 touch-pan-y"
       >
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 -z-10"
           style={{
-            backgroundImage: `linear-gradient(180deg, rgba(2, 6, 23, 0.20) 0%, rgba(2, 6, 23, 0.08) 45%, rgba(2, 6, 23, 0.28) 100%), url(${galaxyBackgroundUrl})`,
+            backgroundImage: `linear-gradient(180deg, rgba(3, 8, 23, 0.42) 0%, rgba(3, 8, 23, 0.28) 45%, rgba(3, 8, 23, 0.50) 100%), url(${galaxyBackgroundUrl})`,
             backgroundPosition: 'center',
             backgroundRepeat: 'no-repeat',
             backgroundSize: 'cover',
@@ -1170,7 +1170,7 @@ function AppContent({
           onPanelPointerDown={handlePanelPointerDown}
         />
 
-        <main className="flex w-full flex-1 flex-col items-center">
+        <main className="universe-main flex w-full flex-1 flex-col items-center">
           {activeWorkspaceTab === 'stage' ? (
             <PianoRoom
               featuredScores={selectableScores}
@@ -1253,8 +1253,13 @@ function AppContent({
               aria-labelledby="workspace-tab-cloud"
               data-ui-panel="true"
               onPointerDown={handlePanelPointerDown}
-              className="z-20 mt-4 w-full max-w-6xl px-3 sm:px-4"
+              className="universe-workspace universe-archive-workspace z-20 mt-4 w-full max-w-[96rem] px-3 sm:px-4"
             >
+              <div className="workspace-identity">
+                <span className="workspace-kicker">UNIVERSE ARCHIVE</span>
+                <h2>雲端曲庫</h2>
+                <p>收藏、整理與分享你的音樂宇宙</p>
+              </div>
               <ScoreLibrary
                 user={user}
                 scoreTitle={scoreTitle}
@@ -1288,8 +1293,8 @@ function AppContent({
           ) : null}
         </main>
 
-        <footer className="z-20 mt-14 font-sans text-[11px] tracking-[0.26em] text-slate-500">
-          {APP_NAME} · {APP_TAGLINE}
+        <footer className="universe-footer z-20 mt-14 font-sans text-[11px] tracking-[0.26em] text-slate-500">
+          {APP_NAME}
         </footer>
 
         <style>{`
