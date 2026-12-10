@@ -40,3 +40,72 @@ test('keeps a shared Universe shell with distinct workspace identities', async (
     archiveTheme.panelRadius,
   ]).toEqual(['1.35rem', '1.35rem', '1.35rem']);
 });
+
+
+test('reflows workspaces cleanly across desktop, laptop, tablet, and phone widths', async ({ page }) => {
+  await enterWorkspace(page);
+
+  const viewportWidths = [1440, 1024, 768, 390];
+
+  const expectNoHorizontalOverflow = async (workspaceName) => {
+    const dimensions = await page.evaluate(() => ({
+      viewport: window.innerWidth,
+      document: Math.max(
+        document.documentElement.scrollWidth,
+        document.body.scrollWidth,
+      ),
+    }));
+
+    expect(
+      dimensions.document,
+      `${workspaceName} should not overflow horizontally at ${dimensions.viewport}px`,
+    ).toBeLessThanOrEqual(dimensions.viewport + 1);
+  };
+
+  const expectColumns = async (firstSelector, secondSelector, shouldStack, label) => {
+    const [first, second] = await Promise.all([
+      page.locator(firstSelector).boundingBox(),
+      page.locator(secondSelector).boundingBox(),
+    ]);
+
+    expect(first, `${label}: first panel should be measurable`).not.toBeNull();
+    expect(second, `${label}: second panel should be measurable`).not.toBeNull();
+
+    if (shouldStack) {
+      expect(second.y, `${label}: panels should stack vertically`)
+        .toBeGreaterThanOrEqual(first.y + first.height - 1);
+    } else {
+      expect(second.x, `${label}: panels should sit side by side`)
+        .toBeGreaterThanOrEqual(first.x + first.width - 1);
+    }
+  };
+
+  for (const width of viewportWidths) {
+    await page.setViewportSize({ width, height: 1000 });
+    await expect(page.locator('.universe-stage-workspace')).toBeVisible();
+    await expectNoHorizontalOverflow('Cosmic Performance Stage');
+
+    await page.getByRole('tab', { name: '匯入匯出' }).click();
+    await expect(page.locator('#converter')).toBeVisible();
+    await expect(page.locator('#export-hub')).toBeVisible();
+    await expectNoHorizontalOverflow('Galactic Data Hub');
+    await expectColumns(
+      '#converter',
+      '#export-hub',
+      width <= 1120,
+      `Galactic Data Hub at ${width}px`,
+    );
+
+    await page.getByRole('tab', { name: '雲端曲庫' }).click();
+    await expect(page.locator('#cloud-library-panel')).toBeVisible();
+    await expectNoHorizontalOverflow('Universe Archive');
+    await expectColumns(
+      '.universe-library-grid > div:first-child',
+      '.universe-library-grid > div:last-child',
+      width <= 960,
+      `Universe Archive at ${width}px`,
+    );
+
+    await page.getByRole('tab', { name: '演奏台' }).click();
+  }
+});
