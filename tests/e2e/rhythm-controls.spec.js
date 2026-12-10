@@ -106,3 +106,40 @@ test('enforces 44px performance controls on coarse-pointer devices', async ({ br
     await context.close();
   }
 });
+
+test('respects reduced-motion preferences across all workspaces', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await enterWorkspace(page);
+
+  const expectMotionReduced = async (selector) => {
+    const target = page.locator(selector).first();
+    await expect(target).toBeVisible();
+    const timing = await target.evaluate((element) => {
+      const toSeconds = (value) => Math.max(...value.split(',').map((part) => {
+        const token = part.trim();
+        const amount = Number.parseFloat(token);
+        return token.endsWith('ms') ? amount / 1000 : amount;
+      }));
+      const style = getComputedStyle(element);
+      return {
+        animation: toSeconds(style.animationDuration),
+        transition: toSeconds(style.transitionDuration),
+      };
+    });
+
+    expect(timing.animation, `${selector} animation duration`).toBeLessThanOrEqual(0.0001);
+    expect(timing.transition, `${selector} transition duration`).toBeLessThanOrEqual(0.0001);
+  };
+
+  await expectMotionReduced('#performance-setup .instrument-btn');
+  await expectMotionReduced('.universe-advanced-summary');
+
+  await page.locator('details[data-drawer="midi"] > summary').click();
+  await expectMotionReduced('.universe-drawer-summary');
+
+  await page.getByRole('tab', { name: '匯入匯出' }).click();
+  await expectMotionReduced('#converter button');
+
+  await page.getByRole('tab', { name: '雲端曲庫' }).click();
+  await expectMotionReduced('#cloud-library-tab-mine');
+});
