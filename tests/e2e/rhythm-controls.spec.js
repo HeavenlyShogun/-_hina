@@ -61,3 +61,48 @@ test('supports keyboard tab navigation across Stage, Import/Export, and Cloud Ar
   await expect(page.locator('#workspace-panel-cloud')).toBeVisible();
   await expect(page.locator('#cloud-library-panel')).toBeVisible();
 });
+
+test('enforces 44px performance controls on coarse-pointer devices', async ({ browser }) => {
+  const devPort = Number(process.env.VITE_DEV_PORT) || 3000;
+  const context = await browser.newContext({
+    baseURL: `http://127.0.0.1:${devPort}`,
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+
+  try {
+    const page = await context.newPage();
+    await enterWorkspace(page);
+    await expect.poll(() => page.evaluate(
+      () => window.matchMedia('(pointer: coarse)').matches,
+    )).toBe(true);
+
+    const expectTouchFloor = async (selector) => {
+      const sizes = await page.locator(selector).evaluateAll((elements) => (
+        elements.map((element) => ({
+          minHeight: Number.parseFloat(getComputedStyle(element).minHeight),
+          minWidth: Number.parseFloat(getComputedStyle(element).minWidth),
+        }))
+      ));
+
+      expect(sizes.length, `Expected controls for selector: ${selector}`).toBeGreaterThan(0);
+      for (const size of sizes) {
+        expect(size.minHeight, `${selector} min-height`).toBeGreaterThanOrEqual(44);
+        expect(size.minWidth, `${selector} min-width`).toBeGreaterThanOrEqual(44);
+      }
+    };
+
+    await expectTouchFloor('#performance-setup .performance-modes button');
+    await expectTouchFloor('#performance-setup .audition-tone-button');
+    await expectTouchFloor('#performance-setup .source-category-tabs button');
+    await expectTouchFloor('#performance-setup .solo-pitch-select-wrap select');
+
+    await page.getByRole('button', { name: '樂團 Band (5 槽位)', exact: true }).click();
+    await expectTouchFloor('#performance-setup .band-preset-btn');
+    await expectTouchFloor('#performance-setup .channel-config-row button');
+    await expectTouchFloor('#performance-setup .channel-config-row select');
+  } finally {
+    await context.close();
+  }
+});
