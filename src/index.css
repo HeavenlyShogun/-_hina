@@ -1361,3 +1361,253 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+
+/* Workspace identities — one Universe system, three distinct workspaces. */
+.universe-shell {
+  --universe-panel-radius: 1.35rem;
+}
+
+/* 01 — Cosmic Performance Stage: the keyboard remains the visual center. */
+.universe-stage-workspace {
+  --workspace-accent: #63e7f5;
+  --workspace-accent-rgb: 99, 231, 245;
+  --workspace-secondary: #818cf8;
+  position: relative;
+  isolation: isolate;
+  border-radius: 1.7rem;
+  background:
+    radial-gradient(ellipse at 50% 12%, rgba(50, 190, 235, 0.105), transparent 38%),
+    radial-gradient(ellipse at 50% 66%, rgba(91, 113, 231, 0.075), transparent 48%);
+}
+
+.universe-stage-workspace .universe-stage-heading {
+  position: relative;
+  min-height: 2.25rem;
+  align-items: center;
+}
+
+.universe-stage-workspace .workspace-kicker {
+  color: rgba(145, 239, 255, 0.88);
+  text-shadow: 0 0 18px rgba(64, 207, 244, 0.24);
+}
+
+.universe-stage-workspace .stage-heading-note {
+  color: rgba(173, 190, 237, 0.72);
+}
+
+.universe-stage-workspace .universe-transport,
+.universe-stage-workspace #performance-setup .instrument-selector-wrap {
+  border-color: rgba(var(--workspace-accent-rgb), 0.28);
+}
+
+.universe-stage-workspace .universe-transport {
+  box-shadow:
+    0 22px 58px rgba(0, 0, 0, 0.25),
+    0 0 36px rgba(var(--workspace-accent-rgb), 0.055),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.universe-stage-workspace .universe-advanced-panel,
+.universe-stage-workspace .universe-drawer {
+  border-color: rgba(var(--workspace-accent-rgb), 0.2);
+}
+
+/* 02 — Galactic Data Hub: a precise transfer console, not another music stage. */
+.universe-data-hub {
+  --workspace-accent: #55d6f0;
+  --workspace-accent-rgb: 85, 214, 240;
+  --workspace-secondary: #34d399;
+  background:
+    radial-gradient(ellipse at 94% 2%, rgba(56, 189, 248, 0.12), transparent 35%),
+    radial-gradient(ellipse at 8% 44%, rgba(52, 211, 153, 0.065), transparent 40%);
+}
+
+.universe-data-hub .workspace-identity {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 1.1rem 1.3rem 1.15rem;
+  border: 1px solid rgba(var(--workspace-accent-rgb), 0.2);
+  border-bottom-color: rgba(var(--workspace-accent-rgb), 0.25);
+  border-radius: var(--universe-panel-radius);
+  background:
+    linear-gradient(112deg, rgba(7, 25, 49, 0.88), rgba(6, 28, 48, 0.68)),
+    radial-gradient(circle at 90% 10%, rgba(52, 211, 153, 0.12), transparent 38%);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+
+.universe-data-hub .workspace-identity::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: -5.5rem;
+  right: 3%;
+  width: 12rem;
+  height: 12rem;
+  border: 1px solid rgba(85, 214, 240, 0.16);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(85, 214, 240, 0.12), transparent 66%);
+  box-shadow: 0 0 0 1.1rem rgba(85, 214, 240, 0.025), 0 0 0 2.2rem rgba(52, 211, 153, 0.025);
+  pointer-events: none;
+}
+
+.universe-data-hub .workspace-identity::after {
+  width: 8rem;
+  background: linear-gradient(90deg, var(--workspace-accent), var(--workspace-secondary), transparent);
+  box-shadow: 0 0 14px rgba(var(--workspace-accent-rgb), 0.32);
+}
+
+.universe-data-hub .workspace-kicker {
+  color: rgba(126, 231, 250, 0.9);
+}
+
+.universe-data-hub .workspace-identity h2 {
+  letter-spacing: 0.045em;
+}
+
+.universe-data-hub #converter {
+  border-color: rgba(85, 214, 240, 0.24);
+  border-top: 2px solid rgba(85, 214, 240, 0.58);
+  border-radius: var(--universe-panel-radius);
+  background:
+    linear-gradient(rgba(5, 18, 39, 0.88), rgba(5, 18, 39, 0.78)),
+    repeating-linear-gradient(0deg, transparent 0 27px, rgba(85, 214, 240, 0.035) 27px 28px),
+    repeating-linear-gradient(90deg, transparent 0 27px, rgba(85, 214, 240, 0.035) 27px 28px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.22), 0 0 34px rgba(85, 214, 240, 0.045);
+}
+
+.universe-data-hub #converter [class*='border-dashed'] {
+  border-color: rgba(85, 214, 240, 0.42);
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(85, 214, 240, 0.13), transparent 62%),
+    rgba(3, 13, 31, 0.76);
+}
+
+.universe-data-hub #export-hub {
+  border-color: rgba(52, 211, 153, 0.28);
+  border-top: 2px solid rgba(52, 211, 153, 0.58);
+  border-radius: var(--universe-panel-radius);
+  background:
+    radial-gradient(ellipse at 100% 0%, rgba(52, 211, 153, 0.1), transparent 44%),
+    linear-gradient(145deg, rgba(7, 28, 39, 0.88), rgba(6, 20, 39, 0.78));
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.2), 0 0 32px rgba(52, 211, 153, 0.035);
+}
+
+.universe-data-hub button:focus-visible,
+.universe-data-hub input:focus-visible,
+.universe-data-hub select:focus-visible {
+  outline-color: rgba(85, 214, 240, 0.9);
+}
+
+/* 03 — Universe Archive: a quiet constellation map for collection and discovery. */
+.universe-archive-workspace {
+  --workspace-accent: #a78bfa;
+  --workspace-accent-rgb: 167, 139, 250;
+  --workspace-secondary: #67d8f2;
+  background:
+    radial-gradient(ellipse at 88% 9%, rgba(139, 92, 246, 0.12), transparent 38%),
+    radial-gradient(ellipse at 8% 54%, rgba(56, 189, 248, 0.065), transparent 42%);
+}
+
+.universe-archive-workspace .workspace-identity {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 1.1rem 1.3rem 1.15rem;
+  border: 1px solid rgba(var(--workspace-accent-rgb), 0.22);
+  border-bottom-color: rgba(var(--workspace-accent-rgb), 0.28);
+  border-radius: var(--universe-panel-radius);
+  background:
+    linear-gradient(112deg, rgba(17, 17, 48, 0.9), rgba(12, 20, 48, 0.7)),
+    radial-gradient(circle at 90% 10%, rgba(139, 92, 246, 0.14), transparent 42%);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.17), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+
+.universe-archive-workspace .workspace-identity::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: -5.6rem;
+  right: 3%;
+  width: 12rem;
+  height: 12rem;
+  border: 1px solid rgba(167, 139, 250, 0.2);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.17), transparent 67%);
+  box-shadow: 0 0 0 1.15rem rgba(167, 139, 250, 0.035), 0 0 0 2.3rem rgba(103, 216, 242, 0.025);
+  pointer-events: none;
+}
+
+.universe-archive-workspace .workspace-identity::after {
+  width: 8rem;
+  background: linear-gradient(90deg, var(--workspace-accent), var(--workspace-secondary), transparent);
+  box-shadow: 0 0 14px rgba(var(--workspace-accent-rgb), 0.32);
+}
+
+.universe-archive-workspace .workspace-kicker {
+  color: rgba(195, 174, 255, 0.92);
+}
+
+.universe-archive-workspace .workspace-identity h2 {
+  letter-spacing: 0.045em;
+}
+
+.universe-archive-workspace .universe-library-grid > div {
+  border-color: rgba(var(--workspace-accent-rgb), 0.2);
+  border-radius: var(--universe-panel-radius);
+  background:
+    linear-gradient(145deg, rgba(12, 17, 43, 0.9), rgba(8, 19, 43, 0.76)),
+    radial-gradient(ellipse at 100% 0%, rgba(139, 92, 246, 0.08), transparent 48%);
+  box-shadow: 0 22px 58px rgba(0, 0, 0, 0.21), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+
+.universe-archive-workspace .universe-library-grid > div:first-child {
+  border-top-color: rgba(103, 216, 242, 0.44);
+}
+
+.universe-archive-workspace .universe-library-grid > div:last-child {
+  border-top-color: rgba(167, 139, 250, 0.48);
+}
+
+.universe-archive-workspace .universe-library-grid [role='tablist'] {
+  border-color: rgba(167, 139, 250, 0.28);
+  background: rgba(6, 11, 31, 0.78);
+}
+
+.universe-archive-workspace .universe-library-grid [role='tab'][aria-selected='true'] {
+  background: rgba(139, 92, 246, 0.24);
+  color: #f1eaff;
+  box-shadow: inset 0 0 0 1px rgba(196, 181, 253, 0.34), 0 0 18px rgba(139, 92, 246, 0.09);
+}
+
+.universe-archive-workspace .universe-library-search:focus {
+  border-color: rgba(167, 139, 250, 0.72);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.1);
+}
+
+.universe-archive-workspace #cloud-library-panel > div {
+  border-color: rgba(167, 139, 250, 0.22);
+}
+
+.universe-archive-workspace #cloud-library-panel > div.divide-y > div:hover {
+  background: rgba(139, 92, 246, 0.1);
+}
+
+.universe-archive-workspace button:focus-visible,
+.universe-archive-workspace input:focus-visible {
+  outline-color: rgba(196, 181, 253, 0.9);
+}
+
+@media (max-width: 700px) {
+  .universe-data-hub .workspace-identity,
+  .universe-archive-workspace .workspace-identity {
+    padding: 0.9rem 0.9rem 1rem;
+  }
+
+  .universe-data-hub .workspace-identity::before,
+  .universe-archive-workspace .workspace-identity::before {
+    right: -4.5rem;
+    opacity: 0.75;
+  }
+}
