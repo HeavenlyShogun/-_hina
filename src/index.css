@@ -1331,6 +1331,9 @@ body {
 
 /* Global coarse-pointer 44x44 touch target floor */
 @media (pointer: coarse) {
+  /* Performance setup sits outside the drawer/data-hub wrappers; enforce the same touch floor here. */
+  .universe-stage-workspace #performance-setup button,
+  .universe-stage-workspace #performance-setup select,
   .universe-advanced-panel button,
   .universe-advanced-panel select,
   .universe-drawer button,
