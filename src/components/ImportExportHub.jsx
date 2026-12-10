@@ -69,9 +69,11 @@ function getFileTitle(filename) {
 }
 
 function sanitizeExportStem(title, fallback = 'score') {
-  const cleaned = String(title || '')
-    .trim()
-    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '_')
+  const withoutControls = Array.from(String(title || '').trim())
+    .filter((ch) => ch.charCodeAt(0) >= 32)
+    .join('');
+  const cleaned = withoutControls
+    .replace(/[<>:"/\\|?*]+/g, '_')
     .replace(/\s+/g, '_')
     .replace(/^_+|_+$/g, '');
   return cleaned || fallback;

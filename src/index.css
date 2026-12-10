@@ -1328,3 +1328,18 @@ body {
 .universe-stage-workspace .border-amber-400\/40 {
   border-color: rgba(99, 231, 245, 0.32);
 }
+
+/* Global coarse-pointer 44x44 touch target floor */
+@media (pointer: coarse) {
+  .universe-advanced-panel button,
+  .universe-advanced-panel select,
+  .universe-drawer button,
+  .universe-drawer select,
+  .universe-data-hub button,
+  .universe-data-hub select,
+  .universe-archive-workspace button,
+  .universe-archive-workspace select {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
