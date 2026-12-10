@@ -48,17 +48,41 @@ test('reflows workspaces cleanly across desktop, laptop, tablet, and phone width
   const viewportWidths = [1440, 1024, 768, 390];
 
   const expectNoHorizontalOverflow = async (workspaceName) => {
-    const dimensions = await page.evaluate(() => ({
-      viewport: window.innerWidth,
-      document: Math.max(
-        document.documentElement.scrollWidth,
-        document.body.scrollWidth,
-      ),
-    }));
+    const dimensions = await page.evaluate(() => {
+      const viewport = window.innerWidth;
+      const overflowingElements = Array.from(document.body.querySelectorAll('*'))
+        .map((element) => {
+          const rect = element.getBoundingClientRect();
+          const style = getComputedStyle(element);
+          return {
+            tag: element.tagName.toLowerCase(),
+            id: element.id,
+            className: typeof element.className === 'string' ? element.className.slice(0, 110) : '',
+            left: Math.round(rect.left),
+            right: Math.round(rect.right),
+            width: Math.round(rect.width),
+            scrollWidth: element.scrollWidth,
+            clientWidth: element.clientWidth,
+            overflowX: style.overflowX,
+          };
+        })
+        .filter((item) => item.width > 0 && item.right > viewport + 1)
+        .sort((a, b) => b.right - a.right)
+        .slice(0, 12);
+
+      return {
+        viewport,
+        document: Math.max(
+          document.documentElement.scrollWidth,
+          document.body.scrollWidth,
+        ),
+        overflowingElements,
+      };
+    });
 
     expect(
       dimensions.document,
-      `${workspaceName} should not overflow horizontally at ${dimensions.viewport}px`,
+      `${workspaceName} should not overflow horizontally at ${dimensions.viewport}px. Offenders: ${JSON.stringify(dimensions.overflowingElements)}`,
     ).toBeLessThanOrEqual(dimensions.viewport + 1);
   };
 
