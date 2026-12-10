@@ -3,7 +3,7 @@
 線上正式端：https://guilty-corn.web.app
 鏡像預覽端：https://heavenlyshogun.github.io/-_hina/
 
-《Universe rhythm recorder》是一套結合 **Web Universe Music Studio 全息三大工作區音樂工作台** 與 **ESP32 + PAM8403 完整音域四聲部和弦實體音樂盒** 的軟硬體整合專案。系統以星際深藍 × 電光青 × 靛紫為核心視覺，開啟即直接進入工作區（免阻擋式歡迎頁、本機離線優先、支援頂部一鍵淡化星空背景欣賞模式與 `prefers-reduced-motion`），提供 21 鍵透明玻璃全息琴鍵與 44×44 CSS px 單鍵 `#` 升半音即時演奏、獨奏與固定 5 槽位樂團合奏、MIDI／MusicXML／JSON 匯入與標準 `.mid`／ESP32 完整音域四聲部和弦 `.txt`／JSON 備份匯出，並支援一鍵 Google 登入同步雲端曲庫、前端即時標題搜尋、公開分享連結與批次上傳全部 47 首內建及本機譜面。
+《Universe rhythm recorder》是一套結合 **Web Universe Music Studio 全息三大工作區音樂工作台** 與 **ESP32 + PAM8403 完整音域四聲部和弦實體音樂盒** 的軟硬體整合專案。系統以星際深藍 × 電光青 × 靛紫為核心視覺，開啟即直接進入工作區（免阻擋式歡迎頁、本機離線優先、支援頂部一鍵淡化星空背景欣賞模式與 `prefers-reduced-motion`），提供 21 鍵透明玻璃全息琴鍵與 44×44 CSS px 單鍵 `#` 升半音即時演奏、獨奏與固定 5 槽位樂團合奏、單檔即播與多檔批量譜面轉換工作台（MIDI／MusicXML／MXL／JSON 轉出標準 `.mid`、ESP32 完整音域四聲部和弦 `.txt` 與 JSON 備份），並支援一鍵 Google 登入同步雲端曲庫、前端即時標題搜尋、公開分享連結與批次上傳全部 47 首內建及本機譜面。
 
 ---
 
@@ -12,11 +12,11 @@
 ### 1. 網頁端工作台（React 19 + Vite 7 + Tone.js + Firebase）
 - **統一事件模型（Canonical Event Schema）**：以不可變 Canonical Runtime Events 為播放核心，支援 Slim V3.2（`3.2-ultra-slim`）、低階 `midi-file` MIDI 往返轉檔與 MusicXML / MXL 匯入（含 Zip Bomb 與 CRC32 防護），並支援完整 0–127 MIDI 音域高音播放。
 - **頂部星際導覽列 ＋ Universe Music Studio 三大工作區**（切換工作區不中斷播放）：
-  1. **演奏台 — Cosmic Performance Stage（`PianoRoom.jsx`）**：常駐目前曲目選單與自訂鍵盤播放快捷鍵（`ActiveScoreBar.jsx`）；主播放列（`DynamicTransport.jsx`）置於琴鍵正上方；21 鍵透明玻璃全息琴鍵（`PianoKeys.jsx`）為視覺主角，具即時按鍵能量脈衝與 44×44 CSS px 單鍵 `#` 升半音觸控區；常駐獨奏與固定 5 槽位樂團編制（`InstrumentSelector.jsx`）；BPM／拍號／全域移調／主音量收納於「進階演奏設定」（`ControlPanel.jsx`），並保留單層可展開之 Web MIDI 外接鍵盤（`MidiInputPanel.jsx`）與播放排程歌單（`PlaylistManager.jsx`）。
-  2. **匯入匯出 — Galactic Data Hub（`ImportExportHub.jsx`，軟硬介接樞紐）**：左欄單一拖放框支援 `.mid / .midi`、`.musicxml / .xml / .mxl`（多檔自動合併）與 `.json` 匯入，單檔即載即聽；右欄主打 **匯出標準 MIDI（`.mid`）**、專供 ESP32 SD 卡讀取的 **匯出完整音域四聲部和弦 `.txt`（預設 `NOTE1+NOTE2+NOTE3,DURATION_MS,GAP_MS`，最多 4 聲部並支援切換舊版單音相容與依曲名自動命名）**、**下載 JSON 備份**與**一鍵上傳全部本機譜面**。
-  3. **雲端曲庫 — Universe Archive（`ScoreLibrary.jsx`）**：全寬雙欄介面，左欄提供一鍵 Google 登入、目前譜面儲存與公開分享連結（`?scoreId=` 複製與取消公開）及**一鍵上傳全部本機譜面**（自動合併 47 首內建曲庫與本機暫存檔，附即時進度條、穩定 ID 去重與 200 筆曲庫上限）；右欄提供我的樂譜、玩家共享分頁與**純前端即時標題搜尋**（涵蓋已載入之最多 200 筆曲目）。
+  1. **演奏台 — Cosmic Performance Stage（`PianoRoom.jsx`）**：常駐目前曲目選單與自訂鍵盤播放快捷鍵（`ActiveScoreBar.jsx`）；主播放列（`DynamicTransport.jsx`）置於琴鍵正上方；21 鍵透明玻璃全息琴鍵（`PianoKeys.jsx`）為視覺主角，具即時按鍵能量脈衝與 44×44 CSS px 單鍵 `#` 升半音觸控區；常駐全息玻璃風格獨奏與固定 5 槽位樂團編制（`InstrumentSelector.jsx`）；BPM／拍號／全域移調／主音量收納於「進階演奏設定」（`ControlPanel.jsx`），並保留符合 Blur Budget 單層模糊之 Web MIDI 外接鍵盤（`MidiInputPanel.jsx`）與 44×44px 觸控友善播放排程歌單（`PlaylistManager.jsx`）。
+  2. **匯入匯出 — Galactic Data Hub（`ImportExportHub.jsx`，軟硬介接與批量轉換樞紐）**：左欄為**譜面批量轉換工作台**，支援一次拖放或選取多份 `.mid / .midi`、`.musicxml / .xml / .mxl` 與 `.json`，具備單檔失敗容錯、即時進度條、多份 MusicXML／MXL 獨立轉換或自然排序合併切換、量化網格選擇、全選／勾選與一鍵**批量匯出 MIDI（`.mid`）、ESP32（`.txt`）及 Slim JSON（`.json`）**；右欄為 **MIDI & ESP32 匯出中心**，支援目前譜面標準 `.mid`、ESP32 SD 卡四聲部和弦／單音 `.txt` 與 `.json` 備份匯出。
+  3. **雲端曲庫 — Universe Archive（`ScoreLibrary.jsx`）**：全寬雙欄介面，左欄提供一鍵 Google 登入、目前譜面儲存與公開分享連結（`?scoreId=` 複製與取消公開）及**一鍵上傳全部本機譜面**（自動合併 47 首內建曲庫與本機暫存檔，附即時進度條、穩定 ID 去重與 200 筆曲庫上限）；右欄提供我的樂譜、玩家共享分頁、44×44px 觸控操作鈕與**純前端即時標題搜尋**（涵蓋已載入之最多 200 筆曲目）。
 - **本機離線優先與資安防護**：
-  - 未登入或離線時完全不阻擋演奏、MIDI／MusicXML／JSON 匯入與 MIDI／ESP32 `.txt`／JSON 匯出，且無紅色報錯遮罩。
+  - 未登入或離線時完全不阻擋演奏、MIDI／MusicXML／JSON 批量轉換與 MIDI／ESP32 `.txt`／JSON 匯出，且無紅色報錯遮罩。
   - 雲端寫入前自動執行 `firestore.rules` 欄位邊界清洗與壓縮 JSON 序列化；參考連結強制 `http:` / `https:` 白名單防 XSS；超過 500 KB 之公開大譜面隔離存放於獨立公開 Storage 路徑。
 
 ### 2. 硬體端播放器（ESP32 DevKit + PAM8403 雙喇叭 + 實體三鍵）
@@ -54,6 +54,9 @@ npm.cmd run dev
 
 # 執行靜態檢查（ESLint）與全部單元測試
 npm.cmd run lint
+
+# 執行 Playwright E2E 瀏覽器回歸測試
+npm.cmd run test:e2e
 
 # 建置 Firebase Hosting (dist-fb) 與 GitHub Pages (dist-gh)
 npm.cmd run build:firebase

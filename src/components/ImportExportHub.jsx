@@ -1,12 +1,16 @@
 import React, { memo, useCallback, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  CheckSquare,
   ChevronRight,
   Cpu,
   Download,
   FileJson,
   FileUp,
+  Layers,
   Music2,
   Play,
+  SlidersHorizontal,
   Square,
   Trash2,
   UploadCloud,
@@ -14,10 +18,11 @@ import {
 } from 'lucide-react';
 import { KEY_OPTIONS } from '../constants/music';
 import { usePlayback } from '../contexts/PlaybackContext';
-import { buildEsp32SongFilename } from '../utils/esp32SongExporter';
+import { buildEsp32SongFilename, downloadEsp32SongTxt } from '../utils/esp32SongExporter';
 import { parseMidiToSlim } from '../utils/midiToSlim';
 import { convertMusicXmlToSlim, mergeSlimScores } from '../utils/musicXmlToSlim';
 import { naturalCompareByName, readMusicXmlFile } from '../utils/musicXmlArchive';
+import { scoreJsonToMidiBytes } from '../utils/scoreToMidi';
 
 const LARGE_FILE_WARNING_BYTES = 5 * 1024 * 1024;
 const SUPPORTED_ACCEPT = [
@@ -63,6 +68,26 @@ function getFileTitle(filename) {
   return String(filename || 'Imported Score').replace(/\.[^/.]+$/, '');
 }
 
+function sanitizeExportStem(title, fallback = 'score') {
+  const cleaned = String(title || '')
+    .trim()
+    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || fallback;
+}
+
+function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
 function countScoreNotes(payload) {
   if (!payload || typeof payload !== 'object') return 0;
   if (payload.version === '3.2-ultra-slim' && Array.isArray(payload.notes)) {
@@ -90,6 +115,10 @@ function countScoreTracks(payload) {
 function formatKeySummary(offset) {
   const matched = KEY_OPTIONS.find((option) => option.offset === Number(offset));
   return matched?.displayName ?? matched?.name ?? 'C';
+}
+
+function createBatchItemId(name) {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${String(name || 'score')}`;
 }
 
 const ImportExportHub = memo(({
@@ -122,7 +151,13 @@ const ImportExportHub = memo(({
   const [isImporting, setIsImporting] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isBatchUploading, setIsBatchUploading] = useState(false);
+  const [isBatchExporting, setIsBatchExporting] = useState(false);
   const [esp32Polyphonic, setEsp32Polyphonic] = useState(true);
+  const [mergeMusicXmlBatch, setMergeMusicXmlBatch] = useState(false);
+  const [gridSize, setGridSize] = useState(null);
+  const [batchProgress, setBatchProgress] = useState(null);
+  const [batchErrors, setBatchErrors] = useState([]);
+  const [selectedIds, setSelectedIds] = useState([]);
   const [pendingLargeFilePrompt, setPendingLargeFilePrompt] = useState(null);
   const [lastImportedSummary, setLastImportedSummary] = useState(null);
 
@@ -138,6 +173,25 @@ const ImportExportHub = memo(({
     () => buildEsp32SongFilename(scoreTitle || score?.meta?.displayTitle || score?.meta?.title, 'song'),
     [score?.meta?.displayTitle, score?.meta?.title, scoreTitle],
   );
+
+  const normalizedResults = useMemo(() => (
+    convertedResults.map((item, index) => ({
+      ...item,
+      _batchKey: item.id ?? `${item.file?.name ?? 'score'}-${index}`,
+    }))
+  ), [convertedResults]);
+
+  const effectiveSelectedSet = useMemo(() => {
+    const validKeys = new Set(normalizedResults.map((item) => item._batchKey));
+    return new Set(selectedIds.filter((id) => validKeys.has(id)));
+  }, [normalizedResults, selectedIds]);
+
+  const selectedItems = useMemo(() => {
+    if (effectiveSelectedSet.size === 0) return normalizedResults;
+    return normalizedResults.filter((item) => effectiveSelectedSet.has(item._batchKey));
+  }, [effectiveSelectedSet, normalizedResults]);
+
+  const allSelected = normalizedResults.length > 0 && effectiveSelectedSet.size === normalizedResults.length;
 
   const confirmLargeFile = useCallback((file) => {
     if (!file || file.size <= LARGE_FILE_WARNING_BYTES) {
@@ -172,10 +226,11 @@ const ImportExportHub = memo(({
       accidentals,
     });
     if (shouldLoadNow) {
-      onLoadLocalScore?.(payload);
+      onLoadLocalScore?.(payload, gridSize ? { gridSize } : undefined);
     }
     const title = payload?.meta?.displayTitle || payload?.meta?.title || getFileTitle(file.name);
     return {
+      id: createBatchItemId(file.name),
       file,
       payload,
       sourceType: 'MIDI',
@@ -192,6 +247,7 @@ const ImportExportHub = memo(({
     audioConfig?.tone,
     bpm,
     confirmLargeFile,
+    gridSize,
     onLoadLocalScore,
     timeSigDen,
     timeSigNum,
@@ -222,9 +278,10 @@ const ImportExportHub = memo(({
       },
     };
     if (shouldLoadNow) {
-      onLoadLocalScore?.(enrichedPayload);
+      onLoadLocalScore?.(enrichedPayload, gridSize ? { gridSize } : undefined);
     }
     return {
+      id: createBatchItemId(file.name),
       file,
       payload: enrichedPayload,
       sourceType: 'JSON',
@@ -233,7 +290,7 @@ const ImportExportHub = memo(({
       tracks: countScoreTracks(enrichedPayload),
       bpm: enrichedPayload?.transport?.bpm ?? bpm,
     };
-  }, [bpm, confirmLargeFile, onLoadLocalScore]);
+  }, [bpm, confirmLargeFile, gridSize, onLoadLocalScore]);
 
   const processSingleMusicXml = useCallback(async (file, shouldLoadNow) => {
     if (!(await confirmLargeFile(file))) return null;
@@ -252,10 +309,11 @@ const ImportExportHub = memo(({
       articulationRatio: 0.9,
     });
     if (shouldLoadNow) {
-      onLoadLocalScore?.(payload);
+      onLoadLocalScore?.(payload, gridSize ? { gridSize } : undefined);
     }
     const title = payload?.meta?.displayTitle || payload?.meta?.title || getFileTitle(file.name);
     return {
+      id: createBatchItemId(file.name),
       file,
       payload,
       sourceType,
@@ -272,6 +330,7 @@ const ImportExportHub = memo(({
     audioConfig?.tone,
     bpm,
     confirmLargeFile,
+    gridSize,
     onLoadLocalScore,
     timeSigDen,
     timeSigNum,
@@ -308,15 +367,16 @@ const ImportExportHub = memo(({
       timeSigDen,
     });
     if (shouldLoadNow) {
-      onLoadLocalScore?.(payload);
+      onLoadLocalScore?.(payload, gridSize ? { gridSize } : undefined);
     }
     return {
+      id: createBatchItemId(title),
       file: {
         name: `${orderedFiles[0].name} ~ ${orderedFiles[orderedFiles.length - 1].name}`,
         size: orderedFiles.reduce((total, file) => total + (file.size || 0), 0),
       },
       payload,
-      sourceType: 'MusicXML',
+      sourceType: 'MusicXML 合併',
       title,
       notes: countScoreNotes(payload),
       tracks: countScoreTracks(payload),
@@ -330,6 +390,7 @@ const ImportExportHub = memo(({
     audioConfig?.tone,
     bpm,
     confirmLargeFile,
+    gridSize,
     onLoadLocalScore,
     scoreTitle,
     timeSigDen,
@@ -344,55 +405,107 @@ const ImportExportHub = memo(({
     const jsonFiles = files.filter(isJsonFile);
     const musicXmlFiles = files.filter(isMusicXmlFile);
     const supportedCount = midiFiles.length + jsonFiles.length + musicXmlFiles.length;
-    const unsupportedCount = files.length - supportedCount;
+    const unsupportedFiles = files.filter((file) => !isMidiFile(file) && !isJsonFile(file) && !isMusicXmlFile(file));
 
-    if (unsupportedCount > 0) {
-      showToast?.(`已略過 ${unsupportedCount} 個不支援的檔案（支援 .mid、.midi、.json、.musicxml、.mxl）`, 'error');
+    if (unsupportedFiles.length > 0) {
+      showToast?.(`已略過 ${unsupportedFiles.length} 個不支援的檔案（支援 .mid、.midi、.json、.musicxml、.mxl）`, 'error');
     }
     if (supportedCount === 0) return;
 
     setIsImporting(true);
+    setBatchErrors([]);
     const results = [];
-    const shouldMergeMusicXml = musicXmlFiles.length > 1 && musicXmlFiles.length === supportedCount;
-    const loadImmediately = supportedCount === 1 || shouldMergeMusicXml;
+    const failed = [];
+    const shouldMergeMusicXml = mergeMusicXmlBatch && musicXmlFiles.length > 1;
+    const totalJobs = midiFiles.length + jsonFiles.length + (shouldMergeMusicXml ? 1 : musicXmlFiles.length);
+    const loadImmediately = totalJobs === 1;
+    let completed = 0;
+
+    const advanceProgress = (label) => {
+      setBatchProgress({
+        completed,
+        total: totalJobs,
+        currentName: label,
+      });
+    };
 
     try {
       for (const file of midiFiles) {
-        const res = await processSingleMidi(file, loadImmediately);
-        if (res) results.push(res);
+        advanceProgress(file.name);
+        try {
+          const res = await processSingleMidi(file, loadImmediately);
+          if (res) results.push(res);
+        } catch (error) {
+          console.error('MIDI import failed:', file.name, error);
+          failed.push({ name: file.name, reason: error?.message || 'MIDI 解析失敗' });
+        }
+        completed += 1;
+        advanceProgress(file.name);
       }
 
       for (const file of jsonFiles) {
-        const res = await processSingleJson(file, loadImmediately);
-        if (res) results.push(res);
+        advanceProgress(file.name);
+        try {
+          const res = await processSingleJson(file, loadImmediately);
+          if (res) results.push(res);
+        } catch (error) {
+          console.error('JSON import failed:', file.name, error);
+          failed.push({ name: file.name, reason: error?.message || 'JSON 解析失敗' });
+        }
+        completed += 1;
+        advanceProgress(file.name);
       }
 
       if (shouldMergeMusicXml) {
-        const res = await processMergedMusicXml(musicXmlFiles, loadImmediately);
-        if (res) results.push(res);
+        advanceProgress(`合併 ${musicXmlFiles.length} 份 MusicXML/MXL`);
+        try {
+          const res = await processMergedMusicXml(musicXmlFiles, loadImmediately);
+          if (res) results.push(res);
+        } catch (error) {
+          console.error('Merged MusicXML import failed:', error);
+          failed.push({ name: `${musicXmlFiles.length} 份 MusicXML 合併`, reason: error?.message || 'MusicXML 合併失敗' });
+        }
+        completed += 1;
+        advanceProgress('合併完成');
       } else {
         for (const file of musicXmlFiles) {
-          const res = await processSingleMusicXml(file, loadImmediately);
-          if (res) results.push(res);
+          advanceProgress(file.name);
+          try {
+            const res = await processSingleMusicXml(file, loadImmediately);
+            if (res) results.push(res);
+          } catch (error) {
+            console.error('MusicXML import failed:', file.name, error);
+            failed.push({ name: file.name, reason: error?.message || 'MusicXML 解析失敗' });
+          }
+          completed += 1;
+          advanceProgress(file.name);
         }
+      }
+
+      if (failed.length > 0) {
+        setBatchErrors(failed);
       }
 
       if (results.length > 0) {
         onConvertedResultsChange?.((prev) => [...prev, ...results]);
+        setSelectedIds((prev) => [...new Set([...prev, ...results.map((item) => item.id)])]);
         if (loadImmediately && results[0]) {
           setLastImportedSummary(results[0]);
-          showToast?.(`已匯入並載入：${results[0].title}`, 'success');
+          showToast?.(`已轉換並載入：${results[0].title}`, 'success');
+        } else if (failed.length > 0) {
+          showToast?.(`批量轉換完成：成功 ${results.length} 份、失敗 ${failed.length} 份`, 'error');
         } else {
-          showToast?.(`已匯入 ${results.length} 份譜面至待處理清單`, 'success');
+          showToast?.(`批量轉換完成：已轉換 ${results.length} 份譜面`, 'success');
         }
+      } else if (failed.length > 0) {
+        showToast?.(`轉換失敗（${failed.length} 份檔案無法解析）`, 'error');
       }
-    } catch (error) {
-      console.error('Score import failed:', error);
-      showToast?.(error?.message || '譜面匯入失敗', 'error');
     } finally {
       setIsImporting(false);
+      setBatchProgress(null);
     }
   }, [
+    mergeMusicXmlBatch,
     onConvertedResultsChange,
     processMergedMusicXml,
     processSingleJson,
@@ -414,31 +527,126 @@ const ImportExportHub = memo(({
 
   const handleApplyResult = useCallback((result) => {
     if (!result?.payload) return;
-    onLoadLocalScore?.(result.payload);
+    onLoadLocalScore?.(result.payload, gridSize ? { gridSize } : undefined);
     setLastImportedSummary(result);
     showToast?.(`已載入至目前工作區：${result.title || result.file?.name}`, 'success');
-  }, [onLoadLocalScore, showToast]);
+  }, [gridSize, onLoadLocalScore, showToast]);
 
-  const handleRemoveResult = useCallback((index) => {
+  const handleToggleSelectItem = useCallback((batchKey) => {
+    setSelectedIds((prev) => (
+      prev.includes(batchKey)
+        ? prev.filter((id) => id !== batchKey)
+        : [...prev, batchKey]
+    ));
+  }, []);
+
+  const handleToggleSelectAll = useCallback(() => {
+    if (allSelected) {
+      setSelectedIds([]);
+      return;
+    }
+    setSelectedIds(normalizedResults.map((item) => item._batchKey));
+  }, [allSelected, normalizedResults]);
+
+  const handleExportSingleConverted = useCallback((result, format) => {
+    if (!result?.payload) return false;
+    const title = result.title || result.payload?.meta?.displayTitle || result.payload?.meta?.title || result.file?.name || 'score';
+    const stem = sanitizeExportStem(title, 'score');
+    const itemBpm = Number(result.bpm ?? result.payload?.transport?.bpm ?? bpm) || 90;
+    const itemNum = Number(result.payload?.transport?.timeSigNum ?? timeSigNum) || 4;
+    const itemDen = Number(result.payload?.transport?.timeSigDen ?? timeSigDen) || 4;
+
+    if (format === 'json') {
+      const jsonBlob = new Blob([JSON.stringify(result.payload, null, 2)], { type: 'application/json;charset=utf-8' });
+      triggerBlobDownload(jsonBlob, `${stem}.json`);
+      return true;
+    }
+
+    if (format === 'midi') {
+      const bytes = scoreJsonToMidiBytes(result.payload, {
+        title,
+        bpm: itemBpm,
+        timeSigNum: itemNum,
+        timeSigDen: itemDen,
+      });
+      const midiBlob = new Blob([bytes], { type: 'audio/midi' });
+      triggerBlobDownload(midiBlob, `${stem}.mid`);
+      return true;
+    }
+
+    if (format === 'esp32') {
+      downloadEsp32SongTxt(result.payload, {
+        title,
+        bpm: itemBpm,
+        timeSigNum: itemNum,
+        timeSigDen: itemDen,
+        globalKeyOffset: audioConfig?.globalKeyOffset ?? 0,
+        accidentals,
+        polyphonic: esp32Polyphonic,
+        snapToLyre21: false,
+        filename: buildEsp32SongFilename(title, stem),
+      });
+      return true;
+    }
+
+    return false;
+  }, [accidentals, audioConfig?.globalKeyOffset, bpm, esp32Polyphonic, timeSigDen, timeSigNum]);
+
+  const handleBatchExport = useCallback(async (format) => {
+    if (!selectedItems.length || isBatchExporting) return;
+    setIsBatchExporting(true);
+    let exportedCount = 0;
+    const formatLabels = { midi: 'MIDI (.mid)', esp32: 'ESP32 (.txt)', json: 'Slim JSON (.json)' };
+
+    try {
+      for (const item of selectedItems) {
+        try {
+          if (handleExportSingleConverted(item, format)) {
+            exportedCount += 1;
+          }
+          // Brief pause avoids browser throttling multiple simultaneous downloads
+          if (selectedItems.length > 1) {
+            await new Promise((resolve) => window.setTimeout(resolve, 140));
+          }
+        } catch (error) {
+          console.error(`Batch ${format} export failed for ${item.title}:`, error);
+        }
+      }
+      if (exportedCount > 0) {
+        showToast?.(`已批量匯出 ${exportedCount} 份 ${formatLabels[format] || format}`, 'success');
+      } else {
+        showToast?.(`批量匯出 ${formatLabels[format] || format} 失敗`, 'error');
+      }
+    } finally {
+      setIsBatchExporting(false);
+    }
+  }, [handleExportSingleConverted, isBatchExporting, selectedItems, showToast]);
+
+  const handleRemoveResult = useCallback((index, batchKey) => {
     onConvertedResultsChange?.((prev) => prev.filter((_, idx) => idx !== index));
+    setSelectedIds((prev) => prev.filter((id) => id !== batchKey));
   }, [onConvertedResultsChange]);
 
   const handleClearBatch = useCallback(() => {
     onConvertedResultsChange?.([]);
-    showToast?.('已清空暫存匯入清單', 'success');
+    setSelectedIds([]);
+    setBatchErrors([]);
+    showToast?.('已清空批量轉換清單', 'success');
   }, [onConvertedResultsChange, showToast]);
 
   const handleBatchUpload = useCallback(async () => {
-    if (!convertedResults.length || !onBatchUpload) return;
+    if (!selectedItems.length || !onBatchUpload) return;
     setIsBatchUploading(true);
     try {
-      const payloads = convertedResults.map((res) => ({
+      const payloads = selectedItems.map((res) => ({
         title: res.payload?.meta?.title || res.title || res.file?.name || 'Untitled',
         payload: res.payload,
       }));
       const success = await onBatchUpload(payloads);
       if (success) {
-        onConvertedResultsChange?.([]);
+        const uploadedKeys = new Set(selectedItems.map((item) => item._batchKey));
+        onConvertedResultsChange?.((prev) => prev.filter((item, idx) => !uploadedKeys.has(item.id ?? `${item.file?.name ?? 'score'}-${idx}`)));
+        setSelectedIds([]);
         showToast?.(`已上傳 ${payloads.length} 份譜面至我的雲端譜庫`, 'success');
       } else {
         showToast?.('上傳雲端前請先登入 Google 帳號', 'error');
@@ -449,7 +657,7 @@ const ImportExportHub = memo(({
     } finally {
       setIsBatchUploading(false);
     }
-  }, [convertedResults, onBatchUpload, onConvertedResultsChange, showToast]);
+  }, [onBatchUpload, onConvertedResultsChange, selectedItems, showToast]);
 
   return (
     <section
@@ -463,20 +671,29 @@ const ImportExportHub = memo(({
       <div className="workspace-identity">
         <span className="workspace-kicker">GALACTIC DATA HUB</span>
         <h2>譜面資料交換站</h2>
-        <p>將不同格式的樂譜帶進你的音樂宇宙，或匯出至其他裝置</p>
+        <p>支援單檔即播與多檔批量轉換，一次將 MIDI、MusicXML、MXL 與 Slim JSON 轉出至演奏台或 ESP32</p>
       </div>
-      <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] lg:items-start">
         <div
           id="converter"
-          className="flex flex-col gap-5 rounded-2xl border border-slate-700/60 bg-[#0F172A]/72 p-5 backdrop-blur-md sm:p-6"
+          className="universe-hub-card universe-hub-card-import flex flex-col gap-5 rounded-2xl border border-slate-700/60 bg-[#0F172A]/72 p-5 backdrop-blur-md sm:p-6"
         >
-          <div>
-            <h2 className="text-lg font-bold tracking-tight text-slate-50">
-              譜面匯入區
-            </h2>
-            <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              拖放或選取 <span className="font-semibold text-slate-200">.mid / .midi</span>、<span className="font-semibold text-slate-200">.musicxml / .mxl</span> 或 <span className="font-semibold text-slate-200">.json</span> 即可直接試聽與轉換。
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="text-[10px] font-black uppercase tracking-[0.22em] text-cyan-300/80">
+                01 · BATCH CONVERTER
+              </div>
+              <h2 className="mt-1 text-lg font-bold tracking-tight text-slate-50">
+                譜面批量匯入與轉換區
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                一次拖放或選取多份 <span className="font-semibold text-slate-200">.mid / .midi</span>、<span className="font-semibold text-slate-200">.musicxml / .mxl</span> 或 <span className="font-semibold text-slate-200">.json</span>；單檔立即載入，多檔自動批量轉換並可一鍵批量匯出。
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-300/30 bg-cyan-400/10 px-3 py-1 text-[11px] font-bold text-cyan-100">
+              <Layers size={13} />
+              支援多檔批量轉換
+            </span>
           </div>
 
           <div
@@ -489,41 +706,138 @@ const ImportExportHub = memo(({
               setIsDraggingOver(false);
             }}
             onDrop={handleDrop}
-            className={`flex flex-col items-center justify-center gap-3.5 rounded-2xl border-2 border-dashed px-5 py-9 text-center transition-colors ${
+            className={`flex flex-col items-center justify-center gap-3.5 rounded-2xl border-2 border-dashed px-5 py-8 text-center transition-colors ${
               isDraggingOver
-                ? 'border-sky-400 bg-sky-500/10 text-sky-100'
-                : 'border-slate-700 bg-slate-950/60 text-slate-200 hover:border-slate-500'
+                ? 'border-cyan-300 bg-cyan-500/12 text-cyan-50'
+                : 'border-slate-700 bg-slate-950/60 text-slate-200 hover:border-cyan-400/50'
             }`}
           >
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-sky-400/30 bg-sky-500/10 text-sky-300">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-cyan-400/35 bg-cyan-500/12 text-cyan-200">
               <FileUp size={22} />
             </div>
             <div>
               <div className="text-sm font-bold text-slate-100">
-                {isImporting ? '正在解析與轉換譜面...' : '拖放 MIDI、MusicXML 或 JSON 譜面到這裡'}
+                {isImporting ? '正在批量解析與轉換譜面...' : '拖放單份或多份 MIDI、MusicXML / MXL、JSON 到這裡'}
               </div>
               <div className="mt-1 text-xs text-slate-400">
-                支援 .mid · .midi · .musicxml · .mxl · .json（單檔直接載入，多檔進入下方清單）
+                支援一次選取多個檔案批量轉換；單檔自動載入演奏台，多檔進入下方批量佇列
               </div>
             </div>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isImporting}
-              className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-5 py-2.5 text-xs font-bold tracking-wide text-slate-950 transition-colors hover:bg-sky-400 disabled:cursor-wait disabled:opacity-60"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-cyan-400 px-5 text-xs font-bold tracking-wide text-slate-950 transition-colors hover:bg-cyan-300 disabled:cursor-wait disabled:opacity-60"
             >
               <FileUp size={15} />
-              <span>選擇 MIDI / 譜面檔案</span>
+              <span>選擇單檔或多檔批量轉換</span>
             </button>
             <input
               ref={fileInputRef}
               type="file"
+              aria-label="選擇譜面檔案進行轉換"
               multiple
               accept={SUPPORTED_ACCEPT}
               className="hidden"
               onChange={handleFileChange}
             />
           </div>
+
+          {/* 批量轉換設定列 */}
+          <div className="rounded-xl border border-sky-300/15 bg-[#040d21]/55 p-3.5">
+            <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-cyan-200/85">
+              <SlidersHorizontal size={13} />
+              <span>批量轉換選項</span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="flex flex-col gap-1.5 text-xs font-semibold text-slate-300">
+                <span>多份 MusicXML / MXL 處理方式</span>
+                <div className="grid grid-cols-2 gap-1 rounded-xl border border-sky-300/15 bg-slate-950/80 p-1" role="group" aria-label="多檔 MusicXML 處理方式">
+                  <button
+                    type="button"
+                    aria-pressed={!mergeMusicXmlBatch}
+                    onClick={() => setMergeMusicXmlBatch(false)}
+                    className={`min-h-9 rounded-lg px-2 text-[11px] font-bold transition ${
+                      !mergeMusicXmlBatch
+                        ? 'bg-cyan-400/20 text-cyan-100 ring-1 ring-inset ring-cyan-300/35'
+                        : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    逐檔獨立轉換
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={mergeMusicXmlBatch}
+                    onClick={() => setMergeMusicXmlBatch(true)}
+                    className={`min-h-9 rounded-lg px-2 text-[11px] font-bold transition ${
+                      mergeMusicXmlBatch
+                        ? 'bg-cyan-400/20 text-cyan-100 ring-1 ring-inset ring-cyan-300/35'
+                        : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    自然排序合併
+                  </button>
+                </div>
+              </label>
+
+              <label className="flex flex-col gap-1.5 text-xs font-semibold text-slate-300">
+                <span>載入量化網格</span>
+                <select
+                  aria-label="載入量化網格"
+                  value={gridSize ?? ''}
+                  onChange={(event) => setGridSize(event.target.value === '' ? null : Number(event.target.value))}
+                  className="h-[46px] rounded-xl border border-sky-300/20 bg-slate-950/85 px-3 text-xs font-semibold text-slate-100 outline-none focus:border-cyan-300"
+                >
+                  <option value="">原始時間（不量化）</option>
+                  <option value="8">對齊八分音符（1/8）</option>
+                  <option value="16">對齊十六分音符（1/16）</option>
+                  <option value="32">對齊三十二分音符（1/32）</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          {batchProgress ? (
+            <div className="rounded-xl border border-cyan-400/35 bg-cyan-500/10 px-4 py-3" aria-live="polite">
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-cyan-100 tabular-nums">
+                <span className="truncate">正在轉換：{batchProgress.currentName}</span>
+                <span className="shrink-0">{batchProgress.completed} / {batchProgress.total}</span>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-950">
+                <div
+                  className="h-full rounded-full bg-cyan-300 transition-[width] duration-200"
+                  style={{
+                    width: `${Math.min(100, Math.round((batchProgress.completed / Math.max(batchProgress.total, 1)) * 100))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          {batchErrors.length > 0 ? (
+            <div role="status" className="rounded-xl border border-rose-400/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-100">
+              <div className="flex items-center justify-between gap-2 font-bold">
+                <span className="inline-flex items-center gap-1.5">
+                  <AlertTriangle size={14} className="text-rose-300" />
+                  有 {batchErrors.length} 個檔案轉換失敗（其餘檔案已正常保留）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setBatchErrors([])}
+                  className="rounded-lg px-2 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/20"
+                >
+                  關閉
+                </button>
+              </div>
+              <ul className="mt-2 space-y-1 text-[11px] text-rose-200/85">
+                {batchErrors.map((err, idx) => (
+                  <li key={`${err.name}-${idx}`} className="truncate">
+                    • {err.name}：{err.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
 
           {pendingLargeFilePrompt ? (
             <div
@@ -538,14 +852,14 @@ const ImportExportHub = memo(({
                 <button
                   type="button"
                   onClick={() => resolveLargeFilePrompt(false)}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                  className="min-h-10 rounded-xl border border-slate-700 bg-slate-900 px-3.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
                 >
                   取消
                 </button>
                 <button
                   type="button"
                   onClick={() => resolveLargeFilePrompt(true)}
-                  className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-300"
+                  className="min-h-10 rounded-xl bg-amber-400 px-3.5 text-xs font-bold text-slate-950 hover:bg-amber-300"
                 >
                   繼續匯入
                 </button>
@@ -567,7 +881,7 @@ const ImportExportHub = memo(({
                 <button
                   type="button"
                   onClick={onTogglePlay}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition-colors hover:bg-emerald-300"
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-emerald-400 px-3.5 text-xs font-bold text-slate-950 transition-colors hover:bg-emerald-300"
                 >
                   {isPlaying ? <Square size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
                   <span>{isPlaying ? '停止' : '立即試聽'}</span>
@@ -575,27 +889,41 @@ const ImportExportHub = memo(({
                 <button
                   type="button"
                   onClick={onGoToStage}
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-300/40 bg-slate-950/60 px-3 py-1.5 text-xs font-semibold text-emerald-100 transition-colors hover:bg-slate-900"
+                  className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-emerald-300/40 bg-slate-950/60 px-3.5 text-xs font-semibold text-emerald-100 transition-colors hover:bg-slate-900"
                 >
                   <span>前往演奏台</span>
-                  <ChevronRight size={13} />
+                  <ChevronRight size={14} />
                 </button>
               </div>
             </div>
           ) : null}
 
-          <div className="border-t border-slate-800 pt-4">
+          {/* 批量轉換佇列與批次操作 */}
+          <div className="border-t border-sky-300/15 pt-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-bold text-slate-200 tabular-nums">
-                本機暫存清單（{convertedResults.length}）
+              <div className="flex items-center gap-2">
+                <div className="text-xs font-bold text-slate-100 tabular-nums">
+                  批量轉換佇列（{normalizedResults.length}）
+                </div>
+                {normalizedResults.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleToggleSelectAll}
+                    className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-sky-300/20 bg-slate-950/70 px-2.5 text-[11px] font-semibold text-cyan-100 hover:border-cyan-300/45"
+                  >
+                    <CheckSquare size={13} />
+                    <span>{allSelected ? '取消全選' : `全選 (${normalizedResults.length})`}</span>
+                  </button>
+                ) : null}
               </div>
+
               <div className="flex flex-wrap items-center gap-2">
                 {onUploadAllLocalScores ? (
                   <button
                     type="button"
                     onClick={onUploadAllLocalScores}
                     disabled={Boolean(uploadProgress) || localScoreCount === 0}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-100 transition-colors hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/15 px-3 text-xs font-semibold text-sky-100 transition-colors hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <UploadCloud size={13} />
                     <span className="tabular-nums">
@@ -605,28 +933,70 @@ const ImportExportHub = memo(({
                     </span>
                   </button>
                 ) : null}
-                {isSignedIn && convertedResults.length > 0 ? (
+                {isSignedIn && normalizedResults.length > 0 ? (
                   <button
                     type="button"
                     onClick={handleBatchUpload}
-                    disabled={!convertedResults.length || isBatchUploading || Boolean(uploadProgress)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-100 transition-colors hover:bg-emerald-500/25 disabled:opacity-40"
+                    disabled={!selectedItems.length || isBatchUploading || Boolean(uploadProgress)}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-100 transition-colors hover:bg-emerald-500/25 disabled:opacity-40"
                   >
                     <UploadCloud size={13} />
-                    <span>{isBatchUploading ? '上傳中...' : '僅上傳暫存'}</span>
+                    <span>{isBatchUploading ? '上傳中...' : `上傳已選 (${selectedItems.length})`}</span>
                   </button>
                 ) : null}
                 <button
                   type="button"
                   onClick={handleClearBatch}
-                  disabled={!convertedResults.length}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-300 transition-colors hover:border-rose-400/50 hover:text-rose-200 disabled:opacity-40"
+                  disabled={!normalizedResults.length}
+                  className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-3 text-xs font-semibold text-slate-300 transition-colors hover:border-rose-400/50 hover:text-rose-200 disabled:opacity-40"
                 >
                   <Trash2 size={13} />
                   <span>清空</span>
                 </button>
               </div>
             </div>
+
+            {normalizedResults.length > 0 ? (
+              <div
+                aria-label="批量匯出操作列"
+                className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-300/20 bg-cyan-500/[0.07] px-3.5 py-2.5"
+              >
+                <span className="text-[11px] font-semibold text-cyan-100/90 tabular-nums">
+                  {effectiveSelectedSet.size > 0
+                    ? `已勾選 ${effectiveSelectedSet.size} / ${normalizedResults.length} 首，可一次批量轉出：`
+                    : `全部 ${normalizedResults.length} 首已就緒，可一次批量轉出：`}
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isBatchExporting}
+                    onClick={() => handleBatchExport('midi')}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/18 px-3 text-xs font-bold text-sky-100 transition hover:bg-sky-500/28 disabled:opacity-45"
+                  >
+                    <Download size={13} />
+                    <span>批量匯出 MIDI</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBatchExporting}
+                    onClick={() => handleBatchExport('esp32')}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/18 px-3 text-xs font-bold text-emerald-100 transition hover:bg-emerald-500/28 disabled:opacity-45"
+                  >
+                    <Cpu size={13} />
+                    <span>批量匯出 ESP32</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBatchExporting}
+                    onClick={() => handleBatchExport('json')}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-3 text-xs font-bold text-indigo-100 transition hover:bg-indigo-500/25 disabled:opacity-45"
+                  >
+                    <FileJson size={13} />
+                    <span>批量匯出 JSON</span>
+                  </button>
+                </div>
+              </div>
+            ) : null}
 
             {uploadProgress ? (
               <div className="mb-3 rounded-xl border border-sky-400/30 bg-sky-500/10 px-3.5 py-2.5" aria-live="polite">
@@ -647,43 +1017,84 @@ const ImportExportHub = memo(({
               </div>
             ) : null}
 
-            {convertedResults.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-800 px-4 py-6 text-center text-xs text-slate-500">
-                匯入的檔案會暫存於此，也會同步出現在上方曲目選單，隨時可切換載入。
+            {normalizedResults.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-sky-300/15 px-4 py-6 text-center text-xs text-slate-400">
+                匯入的檔案會集中列在此批量佇列中，可勾選多首一鍵批量匯出 MIDI／ESP32／JSON，或切換載入至演奏台。
               </div>
             ) : (
-              <div className="custom-scrollbar max-h-[260px] divide-y divide-slate-800/80 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/50">
-                {convertedResults.map((result, index) => {
+              <div className="custom-scrollbar max-h-[300px] divide-y divide-slate-800/80 overflow-y-auto rounded-xl border border-sky-300/15 bg-[#040d21]/60">
+                {normalizedResults.map((result, index) => {
                   const title = result.title || result.payload?.meta?.title || result.file?.name;
+                  const checked = effectiveSelectedSet.has(result._batchKey);
                   return (
                     <div
-                      key={`${result.file?.name ?? 'score'}-${index}`}
-                      className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
+                      key={result._batchKey}
+                      className={`flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 transition-colors ${
+                        checked ? 'bg-cyan-400/[0.06]' : 'hover:bg-white/[0.03]'
+                      }`}
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-semibold text-slate-100">{title}</div>
-                        <div className="mt-0.5 truncate text-[11px] text-slate-400 tabular-nums">
-                          {result.sourceType || 'MIDI'} · {formatBytes(result.file?.size)} · {countScoreNotes(result.payload)} 音符
+                      <label className="flex min-h-[44px] min-w-0 flex-1 cursor-pointer items-center gap-3">
+                        <input
+                          type="checkbox"
+                          aria-label={`勾選 ${title}`}
+                          checked={checked}
+                          onChange={() => handleToggleSelectItem(result._batchKey)}
+                          className="h-4 w-4 shrink-0 rounded border-sky-300/40 bg-slate-950 accent-cyan-400"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-xs font-semibold text-slate-100">{title}</span>
+                            <span className="shrink-0 rounded-full border border-cyan-300/25 bg-cyan-400/10 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                              {result.sourceType || 'MIDI'}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-slate-400 tabular-nums">
+                            {formatBytes(result.file?.size)} · {result.bpm ?? bpm} BPM · {countScoreTracks(result.payload)} 軌 · {countScoreNotes(result.payload)} 音符
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      </label>
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => handleApplyResult(result)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-100 hover:bg-sky-500/25"
+                          className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25"
                           title="載入並取代目前譜面"
                         >
-                          <Wand2 size={12} />
+                          <Wand2 size={13} />
                           <span>載入</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleRemoveResult(index)}
+                          onClick={() => {
+                            handleExportSingleConverted(result, 'midi');
+                            showToast?.(`已下載 ${title} (.mid)`, 'success');
+                          }}
+                          aria-label={`下載 MIDI ${title}`}
+                          className="inline-flex min-h-10 items-center rounded-xl border border-sky-400/25 bg-sky-500/10 px-2.5 text-[11px] font-bold text-sky-200 hover:bg-sky-500/20"
+                          title="匯出此曲為 MIDI (.mid)"
+                        >
+                          MID
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleExportSingleConverted(result, 'esp32');
+                            showToast?.(`已下載 ${title} (ESP32 .txt)`, 'success');
+                          }}
+                          aria-label={`下載 ESP32 ${title}`}
+                          className="inline-flex min-h-10 items-center rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-2.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/20"
+                          title="匯出此曲為 ESP32 (.txt)"
+                        >
+                          ESP32
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveResult(index, result._batchKey)}
                           aria-label={`移除 ${title}`}
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-200"
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-500/15 hover:text-rose-200"
                           title="移除"
                         >
-                          <Trash2 size={13} />
+                          <Trash2 size={14} />
                         </button>
                       </div>
                     </div>
@@ -696,14 +1107,17 @@ const ImportExportHub = memo(({
 
         <div
           id="export-hub"
-          className="flex flex-col gap-5 rounded-2xl border border-slate-700/60 bg-[#0F172A]/72 p-5 backdrop-blur-md sm:p-6"
+          className="universe-hub-card universe-hub-card-export flex flex-col gap-5 rounded-2xl border border-slate-700/60 bg-[#0F172A]/72 p-5 backdrop-blur-md sm:p-6"
         >
           <div>
-            <h2 className="text-lg font-bold tracking-tight text-slate-50">
+            <div className="text-[10px] font-black uppercase tracking-[0.22em] text-emerald-300/80">
+              02 · ACTIVE SCORE EXPORT
+            </div>
+            <h2 className="mt-1 text-lg font-bold tracking-tight text-slate-50">
               MIDI &amp; ESP32 匯出中心
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              輸出標準 <span className="font-semibold text-slate-200">.mid</span>、完整保留原 MIDI 音域與和弦的 ESP32 <span className="font-semibold text-slate-200">.txt</span>，或 <span className="font-semibold text-slate-200">.json</span> 備份檔。
+              輸出目前演奏台譜面為標準 <span className="font-semibold text-slate-200">.mid</span>、完整保留原 MIDI 音域與和弦的 ESP32 <span className="font-semibold text-slate-200">.txt</span>，或 <span className="font-semibold text-slate-200">.json</span> 備份檔。
             </p>
           </div>
 
@@ -715,11 +1129,11 @@ const ImportExportHub = memo(({
                 value={scoreTitle}
                 onChange={(event) => setScoreTitle?.(event.target.value)}
                 placeholder="輸入譜面名稱..."
-                className="mt-1.5 h-10 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 text-sm font-semibold text-slate-100 outline-none transition-colors focus:border-sky-400"
+                className="mt-1.5 h-11 w-full rounded-xl border border-sky-300/20 bg-[#040d21]/85 px-3.5 text-sm font-semibold text-slate-100 outline-none transition-colors focus:border-cyan-300"
               />
             </label>
 
-            <dl className="grid grid-cols-2 divide-x divide-y divide-slate-800 overflow-hidden rounded-xl border border-slate-800 bg-slate-950/60 text-xs tabular-nums">
+            <dl className="grid grid-cols-2 divide-x divide-y divide-slate-800 overflow-hidden rounded-xl border border-sky-300/15 bg-[#040d21]/60 text-xs tabular-nums">
               <div className="px-3.5 py-2.5">
                 <dt className="text-[11px] text-slate-400">速度</dt>
                 <dd className="mt-0.5 font-semibold text-slate-100">{bpm} BPM</dd>
@@ -745,10 +1159,10 @@ const ImportExportHub = memo(({
             <button
               type="button"
               onClick={() => onExport?.('midi')}
-              className="group flex w-full items-center justify-between gap-4 rounded-2xl border border-sky-400/50 bg-sky-500/15 px-5 py-4 text-left transition-colors hover:bg-sky-500/25 active:scale-[0.99]"
+              className="group flex min-h-[68px] w-full items-center justify-between gap-4 rounded-2xl border border-cyan-400/45 bg-cyan-500/12 px-5 py-4 text-left transition-colors hover:bg-cyan-500/22 active:scale-[0.99]"
             >
               <div className="flex items-center gap-3.5">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/20 text-sky-200">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-500/20 text-cyan-200">
                   <Music2 size={20} />
                 </div>
                 <div>
@@ -758,10 +1172,10 @@ const ImportExportHub = memo(({
                   </div>
                 </div>
               </div>
-              <Download size={18} className="shrink-0 text-sky-300 transition-transform group-hover:translate-y-0.5" />
+              <Download size={18} className="shrink-0 text-cyan-300 transition-transform group-hover:translate-y-0.5" />
             </button>
 
-            <div className="rounded-2xl border border-emerald-400/45 bg-emerald-500/10 p-4">
+            <div className="rounded-2xl border border-emerald-400/40 bg-emerald-500/[0.08] p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-bold text-emerald-100">
                   <Cpu size={15} className="text-emerald-300" />
@@ -777,7 +1191,7 @@ const ImportExportHub = memo(({
                   type="button"
                   aria-pressed={esp32Polyphonic}
                   onClick={() => setEsp32Polyphonic(true)}
-                  className={`rounded-lg px-2.5 py-2 text-xs font-semibold transition-colors ${
+                  className={`min-h-10 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
                     esp32Polyphonic
                       ? 'bg-emerald-500/25 text-emerald-100 ring-1 ring-inset ring-emerald-400/40'
                       : 'text-slate-400 hover:text-slate-100'
@@ -789,7 +1203,7 @@ const ImportExportHub = memo(({
                   type="button"
                   aria-pressed={!esp32Polyphonic}
                   onClick={() => setEsp32Polyphonic(false)}
-                  className={`rounded-lg px-2.5 py-2 text-xs font-semibold transition-colors ${
+                  className={`min-h-10 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
                     !esp32Polyphonic
                       ? 'bg-emerald-500/25 text-emerald-100 ring-1 ring-inset ring-emerald-400/40'
                       : 'text-slate-400 hover:text-slate-100'
@@ -806,7 +1220,7 @@ const ImportExportHub = memo(({
                   snapToLyre21: false,
                   filename: esp32FilenamePreview,
                 })}
-                className="group flex w-full items-center justify-between gap-4 rounded-xl border border-emerald-400/50 bg-emerald-500/20 px-4 py-3 text-left transition-colors hover:bg-emerald-500/30 active:scale-[0.99]"
+                className="group flex min-h-[60px] w-full items-center justify-between gap-4 rounded-xl border border-emerald-400/50 bg-emerald-500/20 px-4 py-3 text-left transition-colors hover:bg-emerald-500/30 active:scale-[0.99]"
               >
                 <div>
                   <div className="text-sm font-bold text-slate-50">
@@ -823,16 +1237,16 @@ const ImportExportHub = memo(({
             </div>
           </div>
 
-          <div className="border-t border-slate-800 pt-4">
+          <div className="border-t border-sky-300/15 pt-4">
             <div className="mb-2.5 text-xs font-semibold text-slate-400">
               譜面備份
             </div>
             <button
               type="button"
               onClick={() => onExport?.('json')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-slate-500 hover:bg-slate-800"
+              className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-sky-300/20 bg-[#040d21]/80 px-4 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-300/45 hover:bg-slate-900"
             >
-              <FileJson size={14} className="text-slate-400" />
+              <FileJson size={15} className="text-cyan-300" />
               <span>下載 JSON 譜面備份</span>
             </button>
           </div>

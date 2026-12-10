@@ -124,8 +124,11 @@ const ScoreLibrary = memo(({
       {/* 左欄：Google 帳號、目前曲目存雲端／公開分享與一鍵批次同步 */}
       <div className="flex flex-col gap-4 rounded-2xl border border-slate-700/60 bg-[#0F172A]/72 p-5 backdrop-blur-md">
         <div>
-          <div className="flex items-center gap-2 text-base font-bold text-slate-50">
-            <Cloud size={17} className="text-sky-400" />
+          <div className="text-[10px] font-black uppercase tracking-[0.22em] text-cyan-300/80">
+            01 · ACCOUNT &amp; SYNC
+          </div>
+          <div className="mt-1 flex items-center gap-2 text-base font-bold text-slate-50">
+            <Cloud size={17} className="text-cyan-300" />
             <span>雲端帳號與同步</span>
           </div>
           <p className="mt-1 text-xs leading-relaxed text-slate-400">
@@ -134,8 +137,8 @@ const ScoreLibrary = memo(({
         </div>
 
         {isSignedIn ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 text-xs">
-            <div className="min-w-0 truncate font-medium text-slate-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-300/15 bg-[#040d21]/70 px-3.5 py-2.5 text-xs">
+            <div className="min-w-0 truncate font-medium text-slate-100">
               {user.displayName || user.email || user.uid.slice(0, 8)}
             </div>
             <div className="flex shrink-0 items-center gap-2">
@@ -143,9 +146,9 @@ const ScoreLibrary = memo(({
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-slate-500"
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-sky-300/20 bg-slate-900/90 px-3 text-xs font-semibold text-slate-200 hover:border-cyan-300/45"
                 >
-                  <LogOut size={12} />
+                  <LogOut size={13} />
                   <span>登出</span>
                 </button>
               ) : null}
@@ -153,7 +156,7 @@ const ScoreLibrary = memo(({
                 <button
                   type="button"
                   onClick={() => setConfirmingDeleteAccount(true)}
-                  className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/20"
+                  className="inline-flex min-h-10 items-center rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 text-xs font-semibold text-rose-200 hover:bg-rose-500/20"
                 >
                   刪除帳號
                 </button>
@@ -161,7 +164,7 @@ const ScoreLibrary = memo(({
             </div>
           </div>
         ) : (
-          <div className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+          <div className="flex flex-col gap-3 rounded-xl border border-sky-300/15 bg-[#040d21]/60 p-4">
             <div className="text-xs font-semibold text-slate-200">
               尚未登入 Google 雲端帳號
             </div>
@@ -176,7 +179,7 @@ const ScoreLibrary = memo(({
                 type="button"
                 onClick={onSignInGoogle}
                 disabled={isAuthenticating || cloudStatus === 'loading'}
-                className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-sky-400 disabled:cursor-wait disabled:opacity-60"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-cyan-400 px-4 text-xs font-bold text-slate-950 transition-colors hover:bg-cyan-300 disabled:cursor-wait disabled:opacity-60"
               >
                 <LogIn size={14} />
                 <span>{isAuthenticating ? '登入中...' : '使用 Google 帳號登入'}</span>
@@ -189,14 +192,14 @@ const ScoreLibrary = memo(({
           <div
             role="alertdialog"
             aria-label="確認刪除雲端帳號與資料"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-400/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-100"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-400/40 bg-rose-500/10 px-3.5 py-3 text-xs text-rose-100"
           >
             <span>確定要刪除所有雲端譜面與帳號紀錄嗎？</span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setConfirmingDeleteAccount(false)}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                className="min-h-10 rounded-xl border border-slate-700 bg-slate-900 px-3.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
               >
                 取消
               </button>
@@ -206,7 +209,7 @@ const ScoreLibrary = memo(({
                   setConfirmingDeleteAccount(false);
                   await onDeleteCloudAccount?.();
                 }}
-                className="rounded-lg bg-rose-500 px-3 py-1 text-xs font-bold text-white hover:bg-rose-400"
+                className="min-h-10 rounded-xl bg-rose-500 px-3.5 text-xs font-bold text-white hover:bg-rose-400"
               >
                 確認刪除
               </button>
@@ -215,11 +218,11 @@ const ScoreLibrary = memo(({
         ) : null}
 
         {/* 目前譜面快速存檔與分享 */}
-        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+        <div className="space-y-3 rounded-xl border border-sky-300/15 bg-[#040d21]/60 p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold text-slate-200">目前曲目雲端存檔</span>
             {syncLabel ? (
-              <span className="text-[11px] text-slate-400">{syncLabel}</span>
+              <span className="text-[11px] text-cyan-200/80">{syncLabel}</span>
             ) : null}
           </div>
           <label className="block">
@@ -229,7 +232,7 @@ const ScoreLibrary = memo(({
               value={scoreTitle}
               onChange={(event) => setScoreTitle?.(event.target.value)}
               placeholder="輸入要儲存的曲目名稱..."
-              className="h-9 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 text-xs font-semibold text-slate-100 outline-none focus:border-sky-400"
+              className="h-10 w-full rounded-xl border border-sky-300/20 bg-slate-950/85 px-3 text-xs font-semibold text-slate-100 outline-none focus:border-cyan-300"
             />
           </label>
           <div className="grid grid-cols-2 gap-2">
@@ -237,36 +240,36 @@ const ScoreLibrary = memo(({
               type="button"
               onClick={() => (isSignedIn ? onSaveCurrentScore?.() : onSignInGoogle?.())}
               disabled={isSaving || isAuthenticating}
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 text-xs font-semibold text-sky-100 transition-colors hover:bg-sky-500/25 disabled:opacity-50"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-100 transition-colors hover:bg-cyan-500/25 disabled:opacity-50"
             >
-              <Save size={13} />
+              <Save size={14} />
               <span>{isSaving ? '儲存中...' : '存入我的雲端'}</span>
             </button>
             <button
               type="button"
               onClick={() => (isSignedIn ? onShareCurrentScore?.() : onSignInGoogle?.())}
               disabled={isSharing || isAuthenticating}
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 text-xs font-semibold text-amber-100 transition-colors hover:bg-amber-500/25 disabled:opacity-50"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-3 text-xs font-semibold text-indigo-100 transition-colors hover:bg-indigo-500/25 disabled:opacity-50"
             >
-              <Share2 size={13} />
+              <Share2 size={14} />
               <span>{isSharing ? '產生中...' : '公開分享連結'}</span>
             </button>
           </div>
 
           {shareUrl ? (
-            <div className="flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 p-1.5">
-              <Link2 size={13} className="ml-1 shrink-0 text-amber-300" />
+            <div className="flex items-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-500/10 p-1.5">
+              <Link2 size={14} className="ml-1.5 shrink-0 text-cyan-300" />
               <input
                 type="text"
                 readOnly
                 value={shareUrl}
                 aria-label="公開分享網址"
-                className="min-w-0 flex-1 bg-transparent font-mono text-[11px] text-amber-100 outline-none"
+                className="min-w-0 flex-1 bg-transparent font-mono text-[11px] text-cyan-100 outline-none"
               />
               <button
                 type="button"
                 onClick={handleCopyShareLink}
-                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-400 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-300"
+                className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg bg-cyan-400 px-3 text-[11px] font-bold text-slate-950 hover:bg-cyan-300"
               >
                 {copiedShareUrl ? <Check size={12} /> : <Copy size={12} />}
                 <span>{copiedShareUrl ? '已複製' : '複製'}</span>
@@ -277,14 +280,14 @@ const ScoreLibrary = memo(({
 
         {/* 一鍵上傳全部本機譜面 */}
         {onUploadAllLocalScores ? (
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+          <div className="rounded-xl border border-sky-300/15 bg-[#040d21]/60 p-3.5">
             <button
               type="button"
               onClick={onUploadAllLocalScores}
               disabled={Boolean(uploadProgress) || localScoreCount === 0 || isAuthenticating}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-bold text-emerald-100 transition-colors hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3.5 text-xs font-bold text-emerald-100 transition-colors hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <UploadCloud size={14} />
+              <UploadCloud size={15} />
               <span className="tabular-nums">
                 {uploadProgress
                   ? `正在上傳本機譜面 ${uploadProgress.completed} / ${uploadProgress.total}...`
@@ -320,9 +323,12 @@ const ScoreLibrary = memo(({
 
       {/* 右欄：我的樂譜 & 玩家共享清單 */}
       <div className="flex flex-col rounded-2xl border border-slate-700/60 bg-[#0F172A]/72 p-5 backdrop-blur-md">
+        <div className="mb-1 text-[10px] font-black uppercase tracking-[0.22em] text-indigo-300/80">
+          02 · ARCHIVE CATALOG
+        </div>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div
-            className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-950/75 p-1"
+            className="grid grid-cols-2 gap-1 rounded-xl border border-sky-300/15 bg-slate-950/75 p-1"
             role="tablist"
             aria-label="雲端曲庫分類"
             onKeyDown={handleTabKeyDown}
@@ -335,13 +341,13 @@ const ScoreLibrary = memo(({
               aria-controls="cloud-library-panel"
               tabIndex={activeTab === 'mine' ? 0 : -1}
               onClick={() => setActiveTab('mine')}
-              className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 text-xs font-semibold transition-colors ${
                 activeTab === 'mine'
-                  ? 'bg-sky-500/20 text-sky-100 ring-1 ring-inset ring-sky-400/30'
+                  ? 'bg-cyan-500/20 text-cyan-100 ring-1 ring-inset ring-cyan-400/35'
                   : 'text-slate-400 hover:text-slate-100'
               }`}
             >
-              <FolderOpen size={13} />
+              <FolderOpen size={14} />
               <span className="tabular-nums">我的樂譜 ({savedScores.length})</span>
             </button>
             <button
@@ -352,13 +358,13 @@ const ScoreLibrary = memo(({
               aria-controls="cloud-library-panel"
               tabIndex={activeTab === 'public' ? 0 : -1}
               onClick={() => setActiveTab('public')}
-              className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 text-xs font-semibold transition-colors ${
                 activeTab === 'public'
-                  ? 'bg-amber-500/20 text-amber-100 ring-1 ring-inset ring-amber-400/30'
+                  ? 'bg-indigo-500/25 text-indigo-100 ring-1 ring-inset ring-indigo-400/40'
                   : 'text-slate-400 hover:text-slate-100'
               }`}
             >
-              <Users size={13} />
+              <Users size={14} />
               <span className="tabular-nums">玩家共享 ({publicScores.length})</span>
             </button>
           </div>
@@ -367,7 +373,7 @@ const ScoreLibrary = memo(({
             <button
               type="button"
               onClick={() => setConfirmingClearAll(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-300 transition-colors hover:border-rose-400/50 hover:text-rose-200"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 text-xs font-semibold text-slate-300 transition-colors hover:border-rose-400/50 hover:text-rose-200"
               title="清空我的雲端曲庫"
             >
               <ListX size={14} />
@@ -380,14 +386,14 @@ const ScoreLibrary = memo(({
           <div
             role="alertdialog"
             aria-label="確認清空雲端曲庫"
-            className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-400/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-100"
+            className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-400/40 bg-rose-500/10 px-3.5 py-3 text-xs text-rose-100"
           >
             <span>確定要刪除所有個人雲端譜面嗎？此操作無法復原。</span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setConfirmingClearAll(false)}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                className="min-h-10 rounded-xl border border-slate-700 bg-slate-900 px-3.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
               >
                 取消
               </button>
@@ -397,7 +403,7 @@ const ScoreLibrary = memo(({
                   setConfirmingClearAll(false);
                   await onClearAll?.();
                 }}
-                className="rounded-lg bg-rose-500 px-3 py-1 text-xs font-bold text-white hover:bg-rose-400"
+                className="min-h-10 rounded-xl bg-rose-500 px-3.5 text-xs font-bold text-white hover:bg-rose-400"
               >
                 確認清空
               </button>
@@ -407,14 +413,14 @@ const ScoreLibrary = memo(({
 
         <div className="mb-3 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative flex-1">
-            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Search size={14} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="search"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="搜尋已載入曲目名稱..."
               aria-label="搜尋已載入曲目名稱"
-              className="universe-library-search h-10 w-full rounded-xl border border-slate-700/80 bg-slate-950/75 pl-9 pr-9 text-xs text-slate-100 placeholder:text-slate-400 outline-none focus:border-cyan-400/70"
+              className="universe-library-search h-11 w-full rounded-xl border border-sky-300/20 bg-[#040d21]/80 pl-10 pr-11 text-xs text-slate-100 placeholder:text-slate-400 outline-none focus:border-cyan-400/70"
             />
             {searchQuery ? (
               <button
@@ -422,9 +428,9 @@ const ScoreLibrary = memo(({
                 onClick={() => setSearchQuery('')}
                 aria-label="清除搜尋"
                 title="清除搜尋"
-                className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800/80 hover:text-slate-100"
+                className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800/80 hover:text-slate-100"
               >
-                <X size={13} />
+                <X size={14} />
               </button>
             ) : null}
           </div>
@@ -443,7 +449,7 @@ const ScoreLibrary = memo(({
           className="custom-scrollbar max-h-[560px] flex-1 space-y-2 overflow-y-auto pr-0.5"
         >
           {visibleScores.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-800 px-4 py-12 text-center">
+            <div className="rounded-xl border border-dashed border-sky-300/15 bg-[#040d21]/35 px-4 py-12 text-center">
               <div className="text-xs font-semibold text-slate-300">
                 {normalizedQuery
                   ? `找不到符合「${searchQuery.trim()}」的曲目`
@@ -462,25 +468,25 @@ const ScoreLibrary = memo(({
               </div>
             </div>
           ) : (
-            <div className="divide-y divide-slate-800/80 overflow-hidden rounded-xl border border-slate-800 bg-slate-950/50">
+            <div className="divide-y divide-slate-800/80 overflow-hidden rounded-xl border border-sky-300/15 bg-[#040d21]/55">
               {visibleScores.map((saved) => (
                 <div
                   key={saved.id}
-                  className="flex items-center justify-between gap-2 px-3.5 py-3 transition-colors hover:bg-slate-900/70"
+                  className="flex items-center justify-between gap-2 px-3.5 py-2.5 transition-colors hover:bg-slate-900/70"
                 >
                   <button
                     type="button"
                     onClick={() => (activeTab === 'public' ? onLoadPublicScore?.(saved) : onLoadScore?.(saved))}
                     aria-label={`載入譜面 ${saved.title}`}
-                    className="min-w-0 flex-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+                    className="min-h-[44px] min-w-0 flex-1 py-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400"
                   >
                     <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-semibold text-slate-100">
                         {saved.title}
                       </span>
                       {saved.isPublic ? (
-                        <span className="shrink-0 text-[11px] font-medium text-amber-300">
-                          · 已公開
+                        <span className="shrink-0 rounded-full border border-indigo-300/30 bg-indigo-400/15 px-2 py-0.5 text-[10px] font-bold text-indigo-200">
+                          已公開
                         </span>
                       ) : null}
                     </div>
@@ -511,10 +517,10 @@ const ScoreLibrary = memo(({
                         type="button"
                         onClick={() => (isSignedIn ? onCopyPublicScore?.(saved.id) : onSignInGoogle?.())}
                         aria-label={`複製到我的曲庫 ${saved.title}`}
-                        className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-emerald-500/15 hover:text-emerald-200"
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-300 transition-colors hover:bg-emerald-500/15 hover:text-emerald-200"
                         title={isSignedIn ? '複製到我的曲庫' : '登入後複製'}
                       >
-                        <Copy size={15} />
+                        <Copy size={16} />
                       </button>
                     ) : (
                       <>
@@ -522,30 +528,30 @@ const ScoreLibrary = memo(({
                           type="button"
                           onClick={() => onShareScore?.(saved)}
                           aria-label={`生成分享連結 ${saved.title}`}
-                          className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-amber-500/15 hover:text-amber-200"
+                          className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-300 transition-colors hover:bg-indigo-500/15 hover:text-indigo-200"
                           title="生成分享連結"
                         >
-                          <Share2 size={15} />
+                          <Share2 size={16} />
                         </button>
                         {saved.isPublic && onUnpublishScore ? (
                           <button
                             type="button"
                             onClick={() => onUnpublishScore(saved)}
                             aria-label={`取消公開 ${saved.title}`}
-                            className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-sky-500/15 hover:text-sky-200"
+                            className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-300 transition-colors hover:bg-cyan-500/15 hover:text-cyan-200"
                             title="取消公開"
                           >
-                            <EyeOff size={15} />
+                            <EyeOff size={16} />
                           </button>
                         ) : null}
                         <button
                           type="button"
                           onClick={() => onDeleteScore?.(saved.id)}
                           aria-label={`刪除 ${saved.title}`}
-                          className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-500/15 hover:text-rose-200"
+                          className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-rose-500/15 hover:text-rose-200"
                           title="刪除"
                         >
-                          <Trash2 size={15} />
+                          <Trash2 size={16} />
                         </button>
                       </>
                     )}

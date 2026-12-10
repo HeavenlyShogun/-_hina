@@ -982,21 +982,58 @@ body {
   backdrop-filter: none;
 }
 
-.universe-optional-tools > details > summary {
-  min-height: 50px;
-  padding: 0.8rem 1rem;
-  color: rgba(224, 240, 255, 0.9);
+.universe-drawer {
+  overflow: hidden;
+  border: 1px solid rgba(126, 185, 255, 0.18);
+  border-radius: 1.15rem;
+  background: rgba(7, 17, 39, 0.68);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 
-.universe-optional-tools > details > div {
-  border-color: rgba(126, 185, 255, 0.12);
+.universe-drawer-summary {
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  padding: 0.75rem 1rem;
+  color: rgba(224, 240, 255, 0.92);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+  transition: color 160ms ease, background 160ms ease;
 }
 
-.universe-optional-tools > details > div > #midi-input-panel,
-.universe-optional-tools > details > div > #playlist-manager {
+.universe-drawer-summary::-webkit-details-marker { display: none; }
+
+.universe-drawer-summary:hover {
+  color: #ffffff;
+  background: rgba(99, 231, 245, 0.05);
+}
+
+.universe-drawer-chevron {
+  flex: 0 0 auto;
+  color: var(--universe-cyan);
+  transition: transform 180ms ease;
+}
+
+.universe-drawer[open] .universe-drawer-chevron {
+  transform: rotate(180deg);
+}
+
+.universe-drawer-body {
+  border-top: 1px solid rgba(126, 185, 255, 0.13);
+  padding: 0.9rem 1rem 1rem;
+  background: transparent;
+}
+
+.universe-drawer-body #midi-input-panel,
+.universe-drawer-body #playlist-manager {
   border: 0;
-  border-radius: 0.85rem;
-  background: rgba(3, 10, 27, 0.34);
+  background: transparent;
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -1050,13 +1087,22 @@ body {
 }
 
 .universe-data-hub #converter,
-.universe-data-hub > div > div:nth-child(2),
+.universe-data-hub #export-hub,
 .universe-library-grid > div {
-  border-color: rgba(126, 185, 255, 0.17);
+  border-color: rgba(126, 185, 255, 0.18);
   border-radius: 1.35rem;
   background: linear-gradient(145deg, rgba(8, 19, 43, 0.84), rgba(9, 20, 46, 0.67));
   box-shadow: 0 22px 60px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   backdrop-filter: blur(18px) saturate(125%);
+  -webkit-backdrop-filter: blur(18px) saturate(125%);
+}
+
+.universe-hub-card-import {
+  border-top: 1px solid rgba(99, 231, 245, 0.34) !important;
+}
+
+.universe-hub-card-export {
+  border-top: 1px solid rgba(52, 211, 153, 0.34) !important;
 }
 
 .universe-data-hub #converter h2,

@@ -10,8 +10,8 @@ const STATUS_META = {
   },
   waiting: {
     label: '等待外接 MIDI 鍵盤',
-    badgeClass: 'border-sky-300/40 bg-sky-400/15 text-sky-100',
-    dotClass: 'bg-sky-300 animate-pulse',
+    badgeClass: 'border-cyan-300/40 bg-cyan-400/15 text-cyan-100',
+    dotClass: 'bg-cyan-300 animate-pulse',
   },
   connecting: {
     label: 'MIDI 掃描連線中...',
@@ -53,6 +53,7 @@ const OCTAVE_OPTIONS = [-2, -1, 0, 1, 2];
 
 const MidiInputPanel = memo(({
   midiInput,
+  embedded = false,
   uiMode = 'normal',
   onPanelPointerDown,
 }) => {
@@ -90,14 +91,18 @@ const MidiInputPanel = memo(({
     <section
       id="midi-input-panel"
       aria-label="External MIDI Keyboard Controller"
-      data-ui-panel="true"
+      data-ui-panel={embedded ? undefined : 'true'}
       data-panel-mode={uiMode}
       onPointerDown={onPanelPointerDown}
-      className="ui-panel relative z-20 w-full rounded-[26px] border border-cyan-200/25 bg-slate-950/75 px-4 py-3 text-slate-100 shadow-[0_20px_60px_rgba(2,6,23,0.45)] backdrop-blur-xl sm:px-5 sm:py-3.5"
+      className={
+        embedded
+          ? 'relative z-10 w-full text-slate-100'
+          : 'ui-panel relative z-20 w-full rounded-[26px] border border-cyan-200/25 bg-slate-950/75 px-4 py-3 text-slate-100 shadow-[0_20px_60px_rgba(2,6,23,0.45)] backdrop-blur-xl sm:px-5 sm:py-3.5'
+      }
     >
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="inline-flex items-center gap-2 rounded-full border border-cyan-300/30 bg-cyan-400/10 px-3 py-1.5 text-[11px] font-black tracking-[0.14em] text-cyan-100">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex min-h-9 items-center gap-2 rounded-full border border-cyan-300/30 bg-cyan-400/10 px-3 py-1 text-[11px] font-bold tracking-[0.1em] text-cyan-100">
             <Cable size={14} className="text-cyan-300" />
             <span>外接 MIDI 鍵盤</span>
           </div>
@@ -105,7 +110,7 @@ const MidiInputPanel = memo(({
           <div
             role="status"
             aria-label="MIDI 連線狀態"
-            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-bold ${statusInfo.badgeClass}`}
+            className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-bold ${statusInfo.badgeClass}`}
           >
             <span className={`h-2 w-2 rounded-full ${statusInfo.dotClass}`} />
             <span>
@@ -117,9 +122,9 @@ const MidiInputPanel = memo(({
 
           <div
             data-testid="midi-activity-monitor"
-            className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-slate-900/80 px-3 py-1 font-mono text-[11px] text-slate-200"
+            className="inline-flex min-h-9 items-center gap-2 rounded-full border border-sky-300/15 bg-[#040d21]/70 px-3 py-1 font-mono text-[11px] text-slate-200"
           >
-            <Activity size={13} className={lastActivity?.type === 'noteon' ? 'text-emerald-400' : 'text-sky-300/70'} />
+            <Activity size={13} className={lastActivity?.type === 'noteon' ? 'text-emerald-400' : 'text-cyan-300/70'} />
             {lastActivity?.type === 'noteon' || lastActivity?.type === 'noteoff' ? (
               <span>
                 <strong className="text-emerald-300">{lastActivity.noteName}</strong>
@@ -140,13 +145,13 @@ const MidiInputPanel = memo(({
           </div>
 
           {sustainActive && (
-            <span className="rounded-full border border-amber-300/40 bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-black tracking-wider text-amber-200">
+            <span className="rounded-full border border-amber-300/40 bg-amber-400/15 px-2.5 py-1 text-[10px] font-black tracking-wider text-amber-200">
               SUSTAIN HOLD
             </span>
           )}
 
           {activeNoteCount > 0 && (
-            <span className="rounded-full border border-emerald-300/40 bg-emerald-400/15 px-2.5 py-0.5 font-mono text-[10px] font-black text-emerald-200">
+            <span className="rounded-full border border-emerald-300/40 bg-emerald-400/15 px-2.5 py-1 font-mono text-[10px] font-black text-emerald-200">
               發聲中: {activeNoteCount}
             </span>
           )}
@@ -157,9 +162,9 @@ const MidiInputPanel = memo(({
             type="button"
             onClick={reconnect}
             title="重新掃描並請求 Web MIDI 裝置連線"
-            className="inline-flex items-center gap-1.5 rounded-full border border-sky-300/30 bg-sky-400/12 px-3 py-1.5 text-[10px] font-black tracking-[0.12em] text-sky-100 transition hover:bg-sky-400/22"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-cyan-300/30 bg-cyan-400/12 px-3.5 text-xs font-bold text-cyan-100 transition hover:bg-cyan-400/22 active:scale-[0.98]"
           >
-            <RefreshCw size={12} />
+            <RefreshCw size={14} />
             <span>重新掃描 MIDI</span>
           </button>
 
@@ -167,9 +172,9 @@ const MidiInputPanel = memo(({
             type="button"
             onClick={releaseAllNotes}
             title="立即釋放所有外接 MIDI 發聲中的音符 (All Notes Off / Panic)"
-            className="inline-flex items-center gap-1.5 rounded-full border border-rose-300/30 bg-rose-400/12 px-3 py-1.5 text-[10px] font-black tracking-[0.12em] text-rose-100 transition hover:bg-rose-400/22"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-300/30 bg-rose-400/12 px-3.5 text-xs font-bold text-rose-100 transition hover:bg-rose-400/22 active:scale-[0.98]"
           >
-            <VolumeX size={12} />
+            <VolumeX size={14} />
             <span>釋放全鍵</span>
           </button>
 
@@ -177,32 +182,32 @@ const MidiInputPanel = memo(({
             type="button"
             aria-expanded={isExpanded}
             onClick={() => setIsExpanded((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-[10px] font-black tracking-[0.12em] text-slate-100 transition hover:bg-white/20"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-sky-300/20 bg-white/[0.06] px-3.5 text-xs font-bold text-slate-100 transition hover:bg-white/[0.12] active:scale-[0.98]"
           >
-            <Sliders size={12} />
+            <Sliders size={14} />
             <span>{isExpanded ? '收合 MIDI 設定' : 'MIDI 設定與測試'}</span>
-            {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+            {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
         </div>
       </div>
 
       {isExpanded && (
-        <div className="mt-3.5 border-t border-white/10 pt-3.5">
+        <div className="mt-3.5 border-t border-sky-300/15 pt-3.5">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-3">
-              <div className="mb-1.5 flex items-center justify-between text-[10px] font-black uppercase tracking-[0.16em] text-cyan-200/80">
+            <div className="rounded-xl border border-sky-300/15 bg-[#040d21]/60 p-3">
+              <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-bold tracking-wide text-cyan-200/85">
                 <span>MIDI 裝置來源</span>
                 <button
                   type="button"
                   aria-pressed={settings.enabled !== false}
                   onClick={() => updateSettings?.({ enabled: settings.enabled === false })}
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-black ${
+                  className={`inline-flex min-h-9 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition ${
                     settings.enabled !== false
-                      ? 'bg-emerald-400/20 text-emerald-200'
-                      : 'bg-slate-700/70 text-slate-300'
+                      ? 'border border-emerald-400/35 bg-emerald-400/15 text-emerald-100'
+                      : 'border border-white/10 bg-slate-800/70 text-slate-300'
                   }`}
                 >
-                  <Power size={10} />
+                  <Power size={12} />
                   {settings.enabled !== false ? '已啟用' : '已停用'}
                 </button>
               </div>
@@ -210,7 +215,7 @@ const MidiInputPanel = memo(({
                 aria-label="MIDI 輸入裝置"
                 value={settings.deviceId || 'all'}
                 onChange={(event) => updateSettings?.({ deviceId: event.target.value })}
-                className="h-9 w-full rounded-xl border border-white/10 bg-slate-950 px-2.5 text-xs font-bold text-slate-100 outline-none focus:border-cyan-300/60"
+                className="h-10 w-full rounded-xl border border-sky-300/20 bg-slate-950/85 px-2.5 text-xs font-bold text-slate-100 outline-none focus:border-cyan-300"
               >
                 <option value="all" className="bg-slate-950 text-slate-100">
                   全部已連線裝置 ({connectedCount})
@@ -223,8 +228,8 @@ const MidiInputPanel = memo(({
               </select>
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-3">
-              <label className="mb-1.5 block text-[10px] font-black uppercase tracking-[0.16em] text-cyan-200/80">
+            <div className="rounded-xl border border-sky-300/15 bg-[#040d21]/60 p-3">
+              <label className="mb-2 block text-[11px] font-bold tracking-wide text-cyan-200/85">
                 接收通道與延音踏板
               </label>
               <div className="flex items-center gap-2">
@@ -235,7 +240,7 @@ const MidiInputPanel = memo(({
                     const val = event.target.value;
                     updateSettings?.({ channel: val === 'all' ? 'all' : Number(val) });
                   }}
-                  className="h-9 min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-950 px-2.5 text-xs font-bold text-slate-100 outline-none focus:border-cyan-300/60"
+                  className="h-10 min-w-0 flex-1 rounded-xl border border-sky-300/20 bg-slate-950/85 px-2.5 text-xs font-bold text-slate-100 outline-none focus:border-cyan-300"
                 >
                   <option value="all" className="bg-slate-950 text-slate-100">全通道 (Omni 1–16)</option>
                   {Array.from({ length: 16 }, (_, idx) => idx + 1).map((ch) => (
@@ -249,9 +254,9 @@ const MidiInputPanel = memo(({
                   aria-pressed={settings.sustainEnabled !== false}
                   onClick={() => updateSettings?.({ sustainEnabled: settings.sustainEnabled === false })}
                   title="啟用或停用 MIDI CC 64 延音踏板"
-                  className={`h-9 shrink-0 rounded-xl border px-2.5 text-[10px] font-black transition ${
+                  className={`h-10 min-w-[74px] shrink-0 rounded-xl border px-3 text-xs font-bold transition ${
                     settings.sustainEnabled !== false
-                      ? 'border-amber-300/45 bg-amber-400/15 text-amber-100'
+                      ? 'border-cyan-300/45 bg-cyan-400/15 text-cyan-100'
                       : 'border-white/10 bg-slate-950 text-slate-400'
                   }`}
                 >
@@ -260,15 +265,15 @@ const MidiInputPanel = memo(({
               </div>
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-3">
-              <label className="mb-1.5 block text-[10px] font-black uppercase tracking-[0.16em] text-cyan-200/80">
+            <div className="rounded-xl border border-sky-300/15 bg-[#040d21]/60 p-3">
+              <label className="mb-2 block text-[11px] font-bold tracking-wide text-cyan-200/85">
                 鍵位與音域映射模式
               </label>
               <select
                 aria-label="MIDI 鍵位映射模式"
                 value={settings.mappingMode || 'chromatic'}
                 onChange={(event) => updateSettings?.({ mappingMode: event.target.value })}
-                className="h-9 w-full rounded-xl border border-white/10 bg-slate-950 px-2.5 text-xs font-bold text-slate-100 outline-none focus:border-cyan-300/60"
+                className="h-10 w-full rounded-xl border border-sky-300/20 bg-slate-950/85 px-2.5 text-xs font-bold text-slate-100 outline-none focus:border-cyan-300"
               >
                 {MIDI_MAPPING_MODES.map((mode) => (
                   <option key={mode.id} value={mode.id} className="bg-slate-950 text-slate-100">
@@ -278,19 +283,19 @@ const MidiInputPanel = memo(({
               </select>
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-slate-900/65 p-3">
-              <div className="mb-1.5 flex items-center justify-between text-[10px] font-black uppercase tracking-[0.16em] text-cyan-200/80">
-                <span>力度曲線 & 八度移位</span>
-                <span className="font-mono text-cyan-300">
+            <div className="rounded-xl border border-sky-300/15 bg-[#040d21]/60 p-3">
+              <div className="mb-2 flex items-center justify-between text-[11px] font-bold tracking-wide text-cyan-200/85">
+                <span>力度曲線 &amp; 八度移位</span>
+                <span className="font-mono text-cyan-300 tabular-nums">
                   {currentOctaveShift > 0 ? `+${currentOctaveShift}` : currentOctaveShift} Oct
                 </span>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-col gap-2">
                 <select
                   aria-label="MIDI 力度曲線"
                   value={settings.velocityCurve || 'linear'}
                   onChange={(event) => updateSettings?.({ velocityCurve: event.target.value })}
-                  className="h-9 min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-950 px-2 text-[11px] font-bold text-slate-100 outline-none focus:border-cyan-300/60"
+                  className="h-10 w-full rounded-xl border border-sky-300/20 bg-slate-950/85 px-2.5 text-xs font-bold text-slate-100 outline-none focus:border-cyan-300"
                 >
                   {MIDI_VELOCITY_CURVES.map((curve) => (
                     <option key={curve.id} value={curve.id} className="bg-slate-950 text-slate-100">
@@ -298,7 +303,7 @@ const MidiInputPanel = memo(({
                     </option>
                   ))}
                 </select>
-                <div className="inline-flex rounded-xl border border-white/10 bg-slate-950 p-0.5" role="group" aria-label="MIDI 八度移位">
+                <div className="grid grid-cols-5 gap-1 rounded-xl border border-sky-300/15 bg-slate-950/80 p-1" role="group" aria-label="MIDI 八度移位">
                   {OCTAVE_OPTIONS.map((oct) => {
                     const active = currentOctaveShift === oct;
                     return (
@@ -307,10 +312,10 @@ const MidiInputPanel = memo(({
                         type="button"
                         aria-pressed={active}
                         onClick={() => updateSettings?.({ octaveShift: oct })}
-                        className={`rounded-lg px-1.5 py-1 font-mono text-[10px] font-black transition ${
+                        className={`min-h-9 rounded-lg font-mono text-xs font-bold transition ${
                           active
-                            ? 'bg-cyan-400/25 text-cyan-100'
-                            : 'text-slate-400 hover:text-slate-200'
+                            ? 'bg-cyan-400/25 text-cyan-100 ring-1 ring-inset ring-cyan-300/40'
+                            : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
                         }`}
                       >
                         {oct > 0 ? `+${oct}` : oct}
@@ -322,18 +327,18 @@ const MidiInputPanel = memo(({
             </div>
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-slate-900/50 px-3.5 py-2.5">
-            <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-300">
-              <ShieldAlert size={13} className="text-amber-300" />
-              <span>MIDI 訊號測試鍵（直接發送 Note On/Off 觸發目前音源模組）：</span>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-sky-300/15 bg-[#040d21]/55 px-3.5 py-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+              <ShieldAlert size={14} className="shrink-0 text-cyan-300" />
+              <span>MIDI 訊號測試鍵（直接觸發目前音源模組）：</span>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="MIDI 訊號模擬測試鍵">
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="MIDI 訊號模擬測試鍵">
               {TEST_MIDI_NOTES.map((item) => (
                 <button
                   key={item.midi}
                   type="button"
                   onClick={() => triggerSimulatedMidiNote?.(item.midi, item.velocity, 340)}
-                  className="rounded-xl border border-cyan-300/30 bg-cyan-400/12 px-2.5 py-1 font-mono text-[11px] font-bold text-cyan-100 transition hover:bg-cyan-400/25 active:scale-95"
+                  className="min-h-10 rounded-xl border border-cyan-300/30 bg-cyan-400/12 px-3 font-mono text-xs font-bold text-cyan-100 transition hover:bg-cyan-400/25 active:scale-95"
                 >
                   {item.label}
                 </button>
@@ -341,7 +346,7 @@ const MidiInputPanel = memo(({
               <button
                 type="button"
                 onClick={handleChordTest}
-                className="rounded-xl border border-amber-300/40 bg-amber-400/15 px-3 py-1 text-[11px] font-black text-amber-100 transition hover:bg-amber-400/28 active:scale-95"
+                className="min-h-10 rounded-xl border border-indigo-300/40 bg-indigo-400/18 px-3.5 text-xs font-bold text-indigo-100 transition hover:bg-indigo-400/30 active:scale-95"
               >
                 C大調和弦測試
               </button>

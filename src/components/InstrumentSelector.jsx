@@ -167,6 +167,8 @@ const InstrumentSelector = memo(({
               type="button"
               className={`channel-solo-btn ${isSolo ? 'active' : ''}`}
               disabled={disabled || config.active === false}
+              aria-label={`獨奏 ${label}`}
+              aria-pressed={isSolo}
               title="獨奏此聲部 (Solo)"
               onClick={() => updateChannelConfig('bandSlots', channelId, 'solo', !isSolo)}
             >
@@ -176,10 +178,11 @@ const InstrumentSelector = memo(({
               type="button"
               className="channel-preview-btn"
               disabled={disabled || config.active === false}
+              aria-label={`試聽 ${label}`}
               title="試聽此聲部音色"
               onClick={handleAuditionChannel}
             >
-              <Volume2 size={11} />
+              <Volume2 size={13} />
             </button>
           </div>
         </div>
@@ -298,7 +301,7 @@ const InstrumentSelector = memo(({
           title="試聽目前選擇的音源音色"
           onClick={() => handlePreviewCurrentTone(activeMode === 'solo' ? selectedTones : 'piano')}
         >
-          <Headphones size={13} />
+          <Headphones size={14} />
           <span>試聽音源</span>
         </button>
 
@@ -359,7 +362,7 @@ const InstrumentSelector = memo(({
                   disabled={disabled}
                   onClick={() => handleApplyBandPreset(preset)}
                 >
-                  <Sparkles size={11} />
+                  <Sparkles size={12} />
                   <span>{preset.label}</span>
                 </button>
               ))}
@@ -370,7 +373,7 @@ const InstrumentSelector = memo(({
                 onClick={handleResetBandConfig}
                 title="重設 5 槽位樂團配置"
               >
-                <RotateCcw size={11} />
+                <RotateCcw size={12} />
                 <span>重設</span>
               </button>
             </div>
@@ -412,12 +415,14 @@ const InstrumentSelector = memo(({
           display: flex;
           flex-direction: column;
           align-items: center;
-          gap: 10px;
-          border-radius: 16px;
-          border: 1px solid rgba(148, 163, 184, 0.22);
-          background: rgba(15, 23, 42, 0.72);
-          padding: 14px 16px;
-          backdrop-filter: blur(12px);
+          gap: 12px;
+          border-radius: 20px;
+          border: 1px solid rgba(110, 190, 239, 0.22);
+          background: linear-gradient(125deg, rgba(8, 20, 45, 0.8), rgba(12, 23, 51, 0.66));
+          box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+          padding: 16px 18px;
+          backdrop-filter: blur(18px);
+          -webkit-backdrop-filter: blur(18px);
         }
         .instrument-toolbar {
           display: flex;
@@ -429,28 +434,30 @@ const InstrumentSelector = memo(({
         }
         .performance-modes {
           display: inline-flex;
-          gap: 3px;
+          gap: 4px;
           margin-right: auto;
           padding: 3px;
-          border: 1px solid rgba(219,234,254,0.18);
+          border: 1px solid rgba(126, 185, 255, 0.2);
           border-radius: 12px;
-          background: rgba(5, 8, 28, 0.72);
+          background: rgba(4, 11, 29, 0.72);
         }
         .performance-modes button {
-          min-height: 32px;
+          min-height: 40px;
           border: 0;
-          border-radius: 8px;
+          border-radius: 9px;
           background: transparent;
           padding: 0 14px;
-          color: rgba(219,234,254,0.68);
+          color: rgba(196, 218, 245, 0.74);
           font-size: 12px;
           font-weight: 700;
           cursor: pointer;
           white-space: nowrap;
+          transition: color 160ms ease, background 160ms ease, box-shadow 160ms ease;
         }
         .performance-modes button[aria-pressed="true"] {
-          background: rgba(56, 189, 248, 0.22);
-          color: #e0f2fe;
+          background: linear-gradient(135deg, rgba(48, 193, 225, 0.24), rgba(99, 102, 241, 0.2));
+          color: #e8fcff;
+          box-shadow: inset 0 0 0 1px rgba(99, 231, 245, 0.34);
         }
         .performance-modes button:disabled {
           cursor: wait;
@@ -459,20 +466,22 @@ const InstrumentSelector = memo(({
         .audition-tone-button {
           display: inline-flex;
           align-items: center;
-          gap: 5px;
-          min-height: 32px;
-          border: 1px solid rgba(250, 204, 21, 0.35);
-          border-radius: 10px;
-          background: rgba(250, 204, 21, 0.12);
-          padding: 0 12px;
-          color: #fef08a;
-          font-size: 11px;
+          gap: 6px;
+          min-height: 40px;
+          border: 1px solid rgba(99, 231, 245, 0.34);
+          border-radius: 11px;
+          background: rgba(54, 180, 218, 0.13);
+          padding: 0 14px;
+          color: #ccf7ff;
+          font-size: 12px;
           font-weight: 700;
           cursor: pointer;
           white-space: nowrap;
+          transition: background 160ms ease, border-color 160ms ease;
         }
         .audition-tone-button:hover:not(:disabled) {
-          background: rgba(250, 204, 21, 0.22);
+          border-color: rgba(99, 231, 245, 0.55);
+          background: rgba(54, 180, 218, 0.24);
         }
         .audition-tone-button:disabled {
           cursor: wait;
@@ -491,64 +500,67 @@ const InstrumentSelector = memo(({
           flex-wrap: wrap;
           gap: 4px;
           padding: 3px;
-          border: 1px solid rgba(219,234,254,0.14);
-          border-radius: 10px;
-          background: rgba(5, 8, 28, 0.52);
+          border: 1px solid rgba(126, 185, 255, 0.16);
+          border-radius: 11px;
+          background: rgba(4, 11, 29, 0.6);
         }
         .source-category-tabs button {
-          min-height: 26px;
+          min-height: 36px;
           border: 0;
-          border-radius: 7px;
+          border-radius: 8px;
           background: transparent;
-          padding: 0 10px;
-          color: rgba(219,234,254,0.65);
+          padding: 0 12px;
+          color: rgba(196, 218, 245, 0.72);
           font-size: 11px;
           font-weight: 700;
           cursor: pointer;
+          transition: color 160ms ease, background 160ms ease;
         }
         .source-category-tabs button[aria-pressed="true"] {
-          background: rgba(250, 204, 21, 0.2);
-          color: #fef3c7;
+          background: rgba(56, 189, 248, 0.22);
+          color: #e8fcff;
+          box-shadow: inset 0 0 0 1px rgba(99, 231, 245, 0.26);
         }
         .solo-pitch-select-wrap {
           display: inline-flex;
           align-items: center;
-          gap: 6px;
-          color: rgba(219,234,254,0.78);
+          gap: 8px;
+          color: rgba(196, 218, 245, 0.84);
           font-size: 11px;
           font-weight: 700;
         }
         .solo-pitch-select-wrap select {
-          min-height: 28px;
-          border: 1px solid rgba(219,234,254,0.2);
-          border-radius: 8px;
-          background: #0b1120;
-          padding: 0 8px;
-          color: #e0f2fe;
-          font-size: 11px;
+          min-height: 38px;
+          border: 1px solid rgba(126, 185, 255, 0.24);
+          border-radius: 10px;
+          background: rgba(4, 13, 33, 0.85);
+          padding: 0 10px;
+          color: #e8fcff;
+          font-size: 12px;
           font-weight: 600;
         }
         .channel-config-list {
           display: grid;
           width: 100%;
-          grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
-          gap: 8px;
+          grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+          gap: 10px;
         }
         .channel-config-row {
           display: grid;
-          grid-template-columns: minmax(110px, 1.1fr) minmax(110px, 0.95fr) minmax(125px, 1.15fr) minmax(78px, 0.75fr);
+          grid-template-columns: minmax(130px, 1.15fr) minmax(110px, 0.95fr) minmax(125px, 1.15fr) minmax(82px, 0.75fr);
           align-items: center;
           gap: 8px;
           min-width: 0;
-          padding: 8px 10px;
-          border: 1px solid rgba(219,234,254,0.14);
-          border-radius: 12px;
-          background: rgba(5, 8, 28, 0.62);
-          color: rgba(219,234,254,0.82);
+          padding: 10px 12px;
+          border: 1px solid rgba(126, 185, 255, 0.16);
+          border-radius: 14px;
+          background: rgba(4, 13, 33, 0.58);
+          color: rgba(219, 234, 254, 0.88);
+          transition: border-color 160ms ease, box-shadow 160ms ease;
         }
         .channel-config-row.is-solo {
-          border-color: rgba(250, 204, 21, 0.55);
-          box-shadow: 0 0 18px rgba(250, 204, 21, 0.14);
+          border-color: rgba(99, 231, 245, 0.62);
+          box-shadow: 0 0 20px rgba(99, 231, 245, 0.16);
         }
         .channel-config-head {
           display: flex;
@@ -560,11 +572,12 @@ const InstrumentSelector = memo(({
         .channel-config-name {
           display: flex;
           align-items: center;
-          gap: 7px;
+          gap: 8px;
           min-width: 0;
           overflow: hidden;
-          font-size: 11px;
+          font-size: 12px;
           font-weight: 700;
+          cursor: pointer;
         }
         .channel-config-title-wrap {
           display: flex;
@@ -577,7 +590,11 @@ const InstrumentSelector = memo(({
           text-overflow: ellipsis;
           white-space: nowrap;
         }
-        .channel-config-name input { accent-color: #38bdf8; }
+        .channel-config-name input {
+          width: 16px;
+          height: 16px;
+          accent-color: #63e7f5;
+        }
         .channel-quick-actions {
           display: inline-flex;
           align-items: center;
@@ -589,25 +606,27 @@ const InstrumentSelector = memo(({
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          width: 24px;
-          height: 24px;
-          border: 1px solid rgba(219,234,254,0.2);
-          border-radius: 6px;
-          background: rgba(15, 23, 42, 0.75);
-          color: rgba(219,234,254,0.75);
-          font-size: 10px;
+          min-width: 36px;
+          min-height: 36px;
+          border: 1px solid rgba(126, 185, 255, 0.22);
+          border-radius: 9px;
+          background: rgba(10, 22, 48, 0.78);
+          color: rgba(207, 225, 250, 0.82);
+          font-size: 11px;
           font-weight: 800;
           cursor: pointer;
+          transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
         }
         .channel-solo-btn.active {
-          border-color: rgba(250, 204, 21, 0.75);
-          background: rgba(250, 204, 21, 0.25);
-          color: #fef08a;
+          border-color: rgba(99, 231, 245, 0.78);
+          background: rgba(56, 189, 248, 0.26);
+          color: #e8fcff;
         }
         .channel-preview-btn:hover:not(:disabled),
         .channel-solo-btn:hover:not(:disabled) {
-          border-color: rgba(56, 189, 248, 0.55);
-          color: #e0f2fe;
+          border-color: rgba(99, 231, 245, 0.55);
+          background: rgba(56, 189, 248, 0.16);
+          color: #e8fcff;
         }
         .channel-count {
           grid-column: 1 / -1;
@@ -616,8 +635,8 @@ const InstrumentSelector = memo(({
           align-items: center;
           gap: 10px;
           padding: 2px 2px 4px;
-          color: rgba(186,230,253,0.85);
-          font-size: 11px;
+          color: rgba(186, 230, 253, 0.9);
+          font-size: 12px;
           font-weight: 700;
         }
         .band-preset-bar {
@@ -629,32 +648,37 @@ const InstrumentSelector = memo(({
         .band-preset-btn {
           display: inline-flex;
           align-items: center;
-          gap: 4px;
-          min-height: 26px;
-          border: 1px solid rgba(56, 189, 248, 0.3);
-          border-radius: 8px;
+          gap: 5px;
+          min-height: 36px;
+          border: 1px solid rgba(99, 231, 245, 0.3);
+          border-radius: 10px;
           background: rgba(56, 189, 248, 0.12);
-          padding: 0 9px;
+          padding: 0 12px;
           color: #e0f2fe;
           font-size: 11px;
-          font-weight: 600;
+          font-weight: 700;
           cursor: pointer;
+          transition: border-color 160ms ease, background 160ms ease;
+        }
+        .band-preset-btn:hover:not(:disabled) {
+          border-color: rgba(99, 231, 245, 0.55);
+          background: rgba(56, 189, 248, 0.22);
         }
         .band-preset-btn.reset {
-          border-color: rgba(219, 234, 254, 0.22);
-          background: rgba(15, 23, 42, 0.65);
+          border-color: rgba(148, 163, 184, 0.26);
+          background: rgba(15, 23, 42, 0.68);
           color: rgba(219, 234, 254, 0.82);
         }
         .band-preset-btn:disabled { cursor: wait; opacity: 0.55; }
         .channel-config-row select {
           min-width: 0;
-          min-height: 30px;
-          border: 1px solid rgba(219,234,254,0.2);
-          border-radius: 8px;
-          background: #0b1120;
-          padding: 0 7px;
-          color: #e0f2fe;
-          font-size: 11px;
+          min-height: 38px;
+          border: 1px solid rgba(126, 185, 255, 0.22);
+          border-radius: 10px;
+          background: rgba(4, 13, 33, 0.88);
+          padding: 0 9px;
+          color: #e8fcff;
+          font-size: 12px;
         }
         .channel-volume {
           display: flex;
@@ -664,18 +688,18 @@ const InstrumentSelector = memo(({
           font-weight: 700;
           color: rgba(148, 163, 184, 0.9);
         }
-        .channel-volume input { width: 100%; min-width: 32px; accent-color: #38bdf8; }
+        .channel-volume input { width: 100%; min-width: 36px; accent-color: #63e7f5; }
         .blend-toggle {
           display: inline-flex;
           align-items: center;
-          gap: 6px;
-          min-height: 32px;
-          border: 1px solid rgba(219,234,254,0.18);
-          border-radius: 10px;
-          background: rgba(5, 8, 28, 0.72);
-          padding: 4px 10px;
-          color: rgba(219,234,254,0.82);
-          font-size: 11px;
+          gap: 7px;
+          min-height: 40px;
+          border: 1px solid rgba(126, 185, 255, 0.2);
+          border-radius: 11px;
+          background: rgba(4, 11, 29, 0.7);
+          padding: 4px 12px;
+          color: rgba(219, 234, 254, 0.86);
+          font-size: 12px;
           font-weight: 700;
           cursor: pointer;
         }
@@ -686,11 +710,11 @@ const InstrumentSelector = memo(({
         }
         .blend-toggle-track {
           position: relative;
-          width: 32px;
+          width: 34px;
           height: 18px;
           border-radius: 999px;
-          background: rgba(15,23,42,0.86);
-          box-shadow: inset 0 0 0 1px rgba(219,234,254,0.22);
+          background: rgba(15, 23, 42, 0.86);
+          box-shadow: inset 0 0 0 1px rgba(126, 185, 255, 0.26);
         }
         .blend-toggle-track::after {
           content: '';
@@ -700,15 +724,15 @@ const InstrumentSelector = memo(({
           width: 12px;
           height: 12px;
           border-radius: 999px;
-          background: rgba(226,232,240,0.92);
+          background: rgba(226, 232, 240, 0.92);
           transition: transform 160ms ease, background 160ms ease;
         }
         .blend-toggle input:checked + .blend-toggle-track {
-          background: rgba(56, 189, 248, 0.35);
+          background: rgba(56, 189, 248, 0.36);
         }
         .blend-toggle input:checked + .blend-toggle-track::after {
-          transform: translateX(14px);
-          background: #fef3c7;
+          transform: translateX(16px);
+          background: #9bf5ff;
         }
         .instrument-selector {
           display: flex;
@@ -725,31 +749,32 @@ const InstrumentSelector = memo(({
           align-items: center;
           justify-content: center;
           gap: 4px;
-          padding: 8px 12px;
+          padding: 10px 14px;
           border-radius: 14px;
-          border: 1px solid rgba(219,234,254,0.16);
-          background: rgba(5, 8, 28, 0.72);
-          color: rgba(219,234,254,0.74);
+          border: 1px solid rgba(126, 185, 255, 0.2);
+          background: rgba(4, 13, 33, 0.62);
+          color: rgba(207, 225, 250, 0.78);
           cursor: pointer;
-          transition: transform 160ms ease, border-color 180ms ease, color 180ms ease, background 180ms ease;
+          transition: transform 160ms ease, border-color 180ms ease, color 180ms ease, background 180ms ease, box-shadow 180ms ease;
           font-family: inherit;
-          min-width: 78px;
-          min-height: 58px;
+          min-width: 88px;
+          min-height: 70px;
         }
         .instrument-btn:disabled {
           cursor: wait;
           opacity: 0.55;
         }
-        .instrument-btn:hover {
+        .instrument-btn:hover:not(:disabled) {
           transform: translateY(-1px);
-          background: rgba(15, 23, 42, 0.92);
+          background: rgba(12, 28, 60, 0.88);
           color: #ffffff;
-          border-color: rgba(253,224,171,0.36);
+          border-color: rgba(99, 231, 245, 0.45);
         }
         .instrument-btn.active {
-          background: rgba(56, 189, 248, 0.2);
-          border-color: rgba(253,224,171,0.58);
-          color: #fef3c7;
+          background: linear-gradient(150deg, rgba(44, 179, 218, 0.24), rgba(99, 102, 241, 0.18));
+          border-color: rgba(99, 231, 245, 0.72);
+          color: #e8fcff;
+          box-shadow: inset 0 0 18px rgba(99, 231, 245, 0.1), 0 0 22px rgba(45, 177, 224, 0.14);
         }
         .instrument-icon {
           display: flex;
@@ -768,7 +793,27 @@ const InstrumentSelector = memo(({
           white-space: nowrap;
         }
         .instrument-btn.active .instrument-source-badge {
-          color: rgba(254, 240, 138, 0.88);
+          color: rgba(165, 243, 252, 0.92);
+        }
+        @media (max-width: 640px) {
+          .channel-config-row {
+            grid-template-columns: minmax(0, 1fr);
+          }
+        }
+        @media (pointer: coarse) {
+          .performance-modes button,
+          .audition-tone-button,
+          .blend-toggle,
+          .source-category-tabs button,
+          .band-preset-btn,
+          .channel-solo-btn,
+          .channel-preview-btn {
+            min-height: 44px;
+          }
+          .channel-solo-btn,
+          .channel-preview-btn {
+            min-width: 44px;
+          }
         }
       `}</style>
     </div>
