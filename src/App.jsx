@@ -25,7 +25,7 @@ import {
 import { applyScoreRecommendation } from './utils/scoreRecommendations';
 import { scoreJsonToMidiBytes } from './utils/scoreToMidi';
 import { downloadEsp32SongTxt } from './utils/esp32SongExporter';
-import { BAND_FIXED_SLOT_COUNT } from './utils/scoreModeFilter';
+import { BAND_FIXED_SLOT_COUNT, DEFAULT_SOLO_PITCH_MODE } from './utils/scoreModeFilter';
 import playbackController from './services/playbackController';
 
 function normalizePerformanceMode(mode) {
@@ -83,6 +83,7 @@ function AppContent({
   const [featuredLoadState, setFeaturedLoadState] = useState({ isLoading: false, message: '' });
   const [performanceMode, setPerformanceMode] = useState('solo');
   const [instrumentConfig, setInstrumentConfig] = useState({
+    soloPitchMode: DEFAULT_SOLO_PITCH_MODE,
     band: {},
     bandSlots: {},
     bandCount: BAND_FIXED_SLOT_COUNT,
@@ -150,6 +151,7 @@ function AppContent({
     const storedConfig = scoreDocument?.instrumentConfig ?? playback.instrumentConfig;
     if (storedConfig && typeof storedConfig === 'object' && !Array.isArray(storedConfig)) {
       setInstrumentConfig({
+        soloPitchMode: DEFAULT_SOLO_PITCH_MODE,
         ...storedConfig,
         bandCount: BAND_FIXED_SLOT_COUNT,
       });
@@ -863,6 +865,7 @@ function AppContent({
     }
     if (source.instrumentConfig && typeof source.instrumentConfig === 'object') {
       setInstrumentConfig({
+        soloPitchMode: DEFAULT_SOLO_PITCH_MODE,
         ...source.instrumentConfig,
         bandCount: BAND_FIXED_SLOT_COUNT,
       });

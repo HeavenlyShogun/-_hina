@@ -1,23 +1,24 @@
 /**
  * ============================================================================
- * 檔案名稱: 06_universe_rhythm_pam8403_all_in_one.ino (v4.2 完整音域和弦三鍵脫機版)
+ * 檔案名稱: 06_universe_rhythm_pam8403_all_in_one.ino (v4.2 無螢幕實體四鍵脫機版)
  * 專案主軸: MIDI -> 網頁「匯入匯出」分頁匯出 .txt -> MicroSD -> ESP32 DAC + PAM8403
- *           完整復刻原 MIDI 音域 (0~127 精準半音)、支援最多 4 聲部多音和弦與單音相容格式
- *           支援「三顆實體按鈕脫機操作」與「序列埠指令雙軌控制」
+ *           支援單音 (60,240,10) 與 4 聲部多音和弦 (48+60+64+67,240,10) 格式
+ *           完全移除 OLED 螢幕相依，支援「實體四鍵盲按提示音脫機操作」、「/boot.txt 開機音效」
+ *           與「序列埠 115200 雙軌除錯控制」
  *
- * 硬體腳位總表:
- *   - PAM8403 power+ -> ESP32 5V (VIN)
- *   - PAM8403 power- -> ESP32 GND (必接！電源地)
- *   - PAM8403 in L   -> ESP32 GPIO 25 (DAC1 左聲道)
+ * 硬體腳位總表 (ESP32 DevKit 30-Pin 洞洞板定案):
+ *   - PAM8403 power+ -> ESP32 VIN (5V)
+ *   - PAM8403 power- -> ESP32 GND (必接！電源共地)
+ *   - PAM8403 in L   -> ESP32 D25 (GPIO 25, DAC1 左聲道)
  *   - PAM8403 in G   -> ESP32 GND (必接！音訊參考共地)
- *   - PAM8403 in R   -> ESP32 GPIO 26 (DAC2 右聲道)
- *   - 喇叭輸出        -> lout+/lout-、rout+/rout- 各自獨立，嚴禁接 GND
- *   - SSD1306 OLED   -> VCC: 3V3, GND: GND, SDA: GPIO 21, SCL: GPIO 32
- *   - MicroSD (VSPI) -> VCC: 5V,  GND: GND, CS: 5, SCK: 18, MISO: 19, MOSI: 23
- *   - 實體按鈕 (INPUT_PULLUP，四腳按鈕取對角線兩腳，另一腳全部接 GND):
- *       * 播放 / 暫停 -> GPIO 33 (已實機運作)
- *       * 上一首      -> GPIO 13 (v4.2 更新，取代原本找不到絲印的 GPIO 16)
- *       * 下一首      -> GPIO 4  (v4.2 更新，取代原本找不到絲印的 GPIO 17)
+ *   - PAM8403 in R   -> ESP32 D26 (GPIO 26, DAC2 右聲道)
+ *   - 雙喇叭輸出      -> lout+/-、rout+/- 各自獨立，嚴禁接 GND
+ *   - MicroSD (VSPI) -> VCC: VIN (5V), GND: GND, CS: D5, SCK: D18, MISO: D19, MOSI: D23
+ *   - 4 顆實體按鈕 (INPUT_PULLUP，按下導通至 GND = LOW):
+ *       * 按鈕 1：上一首      -> D27 (GPIO 27)
+ *       * 按鈕 2：暫停 / 播放 -> D33 (GPIO 33)
+ *       * 按鈕 3：下一首      -> TX2 (GPIO 17，未啟用 Serial2)
+ *       * 按鈕 4：多功能鍵    -> RX2 (GPIO 16，短按 <1s 切循環 / 長按 >=1s 切音色)
  * ============================================================================
  */
 
@@ -25,51 +26,51 @@
 #include <WiFi.h>
 #include <SD.h>
 #include <SPI.h>
-#include <Wire.h>
 #include <vector>
 #include <math.h>
-#include <Adafruit_GFX.h>
-#include <Adafruit_SSD1306.h>
 
-// ==================== 1. 硬體腳位定義 ====================
-#define SD_CS_PIN       5
-#define SPI_SCK_PIN     18
-#define SPI_MISO_PIN    19
-#define SPI_MOSI_PIN    23
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 
-#define OLED_SDA_PIN    21
-#define OLED_SCL_PIN    32
-#define SCREEN_WIDTH    128
-#define SCREEN_HEIGHT   64
-#define OLED_I2C_ADDR   0x3C
+// ==================== 1. 硬體腳位與常數定義 ====================
+#define SD_CS_PIN         5
+#define SPI_SCK_PIN       18
+#define SPI_MISO_PIN      19
+#define SPI_MOSI_PIN      23
 
-#define DAC_LEFT_PIN    25
-#define DAC_RIGHT_PIN   26
-#define DAC_MID         128
+#define DAC_LEFT_PIN      25
+#define DAC_RIGHT_PIN     26
+#define DAC_MID           128
 
-// 三顆實體按鈕腳位（內建上拉電阻，按下時導通至 GND = LOW）
-#define BTN_PLAY_PIN    33
-#define BTN_PREV_PIN    13
-#define BTN_NEXT_PIN    4
-#define BTN_DEBOUNCE_MS 50
+// 四顆實體按鈕腳位（內建上拉電阻，按下導通至 GND = LOW）
+#define BTN_PREV_PIN      27   // 按鈕 1：上一首 (D27)
+#define BTN_PLAY_PIN      33   // 按鈕 2：暫停 / 播放 (D33)
+#define BTN_NEXT_PIN      17   // 按鈕 3：下一首 (TX2)
+#define BTN_FUNC_PIN      16   // 按鈕 4：多功能鍵 (RX2)
+
+#define BTN_DEBOUNCE_MS   50
+#define BTN_LONG_PRESS_MS 1000
 
 // 合成引擎參數（22.05 kHz 高速查表法，支援最多 4 聲部和弦即時混音）
-#define MAX_CHORD_VOICES 4
+#define MAX_CHORD_VOICES  4
 #define SYNTH_SAMPLE_RATE 22050.0f
 #define SYNTH_PERIOD_US   45
 
 // ==================== 2. 系統狀態與按鍵去抖動結構 ====================
 enum RunMode {
-  MODE_MUTE     = 0, // 模式 0：靜音待機 (開機預設，防突發爆音)
+  MODE_MUTE     = 0, // 模式 0：靜音待機 (開機預設，鎖定 DAC=128 防爆音)
   MODE_TXT_PLAY = 2, // 模式 2：MicroSD .txt 譜面連播 / 換歌演奏
   MODE_LIVE_KEY = 3  // 模式 3：21 鍵即時序列埠彈奏
 };
 
 enum BtnEvent {
-  BTN_NONE = 0,
-  BTN_PLAY = 1,
-  BTN_PREV = 2,
-  BTN_NEXT = 3
+  BTN_NONE       = 0,
+  BTN_PREV       = 1,
+  BTN_PLAY       = 2,
+  BTN_NEXT       = 3,
+  BTN_FUNC_SHORT = 4,
+  BTN_FUNC_LONG  = 5
 };
 
 struct DebouncedBtn {
@@ -79,32 +80,38 @@ struct DebouncedBtn {
   uint32_t lastChangeMs;
 };
 
-DebouncedBtn hwButtons[3] = {
-  { BTN_PLAY_PIN, HIGH, HIGH, 0 },
+// 前三顆一般按鈕（按下即觸發）
+DebouncedBtn simpleButtons[3] = {
   { BTN_PREV_PIN, HIGH, HIGH, 0 },
+  { BTN_PLAY_PIN, HIGH, HIGH, 0 },
   { BTN_NEXT_PIN, HIGH, HIGH, 0 }
 };
 
+// 第四顆多功能按鈕（區分短按放開與長按 1000ms）
+DebouncedBtn funcButton = { BTN_FUNC_PIN, HIGH, HIGH, 0 };
+uint32_t funcPressStartMs  = 0;
+bool     funcLongTriggered = false;
+
 BtnEvent pendingBtnEvent = BTN_NONE;
 
-Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
-bool oledOK = false;
-bool sdOK   = false;
+bool sdOK       = false;
+bool hasBootTxt = false;
+String bootTxtPath = "";
 
 RunMode currentMode = MODE_MUTE;
 std::vector<String> txtPlaylist;
-int currentTrackIdx = 0;
+int  currentTrackIdx = 0;
 File currentSongFile;
 
 // 256 點高速正弦波查表（範圍 -127 ~ +127）
 int8_t sineLUT[256];
 
-// 調音與音域參數（v4.2 預設完整直通原 MIDI 音域 21~108，不強制折音）
-int   dacAmplitude    = 20;     // 安全範圍 4 ~ 45（搭配 PAM8403 旋鈕調整）
-float speedScale      = 1.00f;  // 播放速度倍率 0.50x ~ 2.00x
-bool  musicBoxTimbre  = true;   // true: 柔美音樂盒衰減音色 / false: 純淨正弦波
-bool  speakerFoldMode = false;  // false: 完整復刻原 MIDI 音域 / true: 小喇叭保護折返 (48~96)
-bool  loopSingle      = false;  // false: 全部循環 / true: 單曲循環
+// 調音與安全保護參數
+int   dacAmplitude   = 18;     // 安全預設振幅 18（範圍 4 ~ 45，搭配 PAM8403 旋鈕）
+float speedScale     = 1.00f;  // 播放速度倍率 0.50x ~ 2.00x
+bool  musicBoxTimbre = true;   // true: 音樂盒柔音 / false: 純淨正弦波
+bool  protectBass    = false;  // false: 預設完整原 MIDI 音域不折疊 / true: 低頻護盆 (< MIDI 48 自動升八度)
+bool  loopSingle     = false;  // false: 全部列表循環 / true: 單曲循環
 
 void initSineLUT() {
   for (int i = 0; i < 256; i++) {
@@ -113,7 +120,7 @@ void initSineLUT() {
   }
 }
 
-// ==================== 3. 輸入偵測（抗換行符 Bug + 實體按鍵去抖動） ====================
+// ==================== 3. 輸入偵測（抗換行符 + 四鍵非阻塞去抖動） ====================
 bool hasRealSerialCmd() {
   while (Serial.available()) {
     int c = Serial.peek();
@@ -128,18 +135,54 @@ bool hasRealSerialCmd() {
 
 void pollButtons() {
   uint32_t now = millis();
+
+  // 按鈕 1~3：50ms 去抖動，穩定轉為 LOW 即觸發
   for (int i = 0; i < 3; i++) {
-    bool reading = digitalRead(hwButtons[i].pin);
-    if (reading != hwButtons[i].lastReading) {
-      hwButtons[i].lastChangeMs = now;
-      hwButtons[i].lastReading = reading;
+    bool reading = digitalRead(simpleButtons[i].pin);
+    if (reading != simpleButtons[i].lastReading) {
+      simpleButtons[i].lastChangeMs = now;
+      simpleButtons[i].lastReading = reading;
     }
-    if ((now - hwButtons[i].lastChangeMs) >= BTN_DEBOUNCE_MS) {
-      if (reading != hwButtons[i].stableState) {
-        hwButtons[i].stableState = reading;
-        if (hwButtons[i].stableState == LOW && pendingBtnEvent == BTN_NONE) {
-          pendingBtnEvent = (BtnEvent)(i + 1); // 1=PLAY, 2=PREV, 3=NEXT
+    if ((now - simpleButtons[i].lastChangeMs) >= BTN_DEBOUNCE_MS) {
+      if (reading != simpleButtons[i].stableState) {
+        simpleButtons[i].stableState = reading;
+        if (simpleButtons[i].stableState == LOW && pendingBtnEvent == BTN_NONE) {
+          if (i == 0) pendingBtnEvent = BTN_PREV;
+          else if (i == 1) pendingBtnEvent = BTN_PLAY;
+          else if (i == 2) pendingBtnEvent = BTN_NEXT;
         }
+      }
+    }
+  }
+
+  // 按鈕 4（多功能鍵 GPIO 16）：50ms 去抖動，區分短按 (<1000ms 放開) 與長按 (>=1000ms)
+  bool funcReading = digitalRead(funcButton.pin);
+  if (funcReading != funcButton.lastReading) {
+    funcButton.lastChangeMs = now;
+    funcButton.lastReading = funcReading;
+  }
+  if ((now - funcButton.lastChangeMs) >= BTN_DEBOUNCE_MS) {
+    if (funcReading != funcButton.stableState) {
+      funcButton.stableState = funcReading;
+      if (funcButton.stableState == LOW) {
+        // 按下瞬間：開始計時並清除長按旗標
+        funcPressStartMs = now;
+        funcLongTriggered = false;
+      } else {
+        // 放開瞬間：僅在未觸發長按時才觸發短按事件
+        if (!funcLongTriggered && pendingBtnEvent == BTN_NONE) {
+          pendingBtnEvent = BTN_FUNC_SHORT;
+        }
+      }
+    }
+  }
+
+  // 按住達 1000ms：立即觸發長按，避免放開時誤觸短按
+  if (funcButton.stableState == LOW && !funcLongTriggered) {
+    if ((now - funcPressStartMs) >= BTN_LONG_PRESS_MS) {
+      funcLongTriggered = true;
+      if (pendingBtnEvent == BTN_NONE) {
+        pendingBtnEvent = BTN_FUNC_LONG;
       }
     }
   }
@@ -152,7 +195,7 @@ bool shouldInterruptPlayback() {
   return false;
 }
 
-// ==================== 4. DAC 軟啟動與 22.05kHz 4 聲部和弦合成引擎 ====================
+// ==================== 4. DAC 軟啟動、提示音與 4 聲部和弦合成引擎 ====================
 void softRampDAC(uint8_t fromVal, uint8_t toVal) {
   if (fromVal == toVal) {
     dacWrite(DAC_LEFT_PIN, toVal);
@@ -176,10 +219,9 @@ inline void lockDACMid() {
 
 float midiToFreq(int midiNote) {
   if (midiNote <= 0) return 0.0f;
-  int note = constrain(midiNote, 12, 120);
-  if (speakerFoldMode) {
+  int note = constrain(midiNote, 12, 123);
+  if (protectBass) {
     while (note < 48) note += 12;
-    while (note > 96) note -= 12;
   }
   return 440.0f * powf(2.0f, (note - 69) / 12.0f);
 }
@@ -194,6 +236,64 @@ bool waitSilence(uint32_t ms, bool allowInterrupt) {
   return true;
 }
 
+/**
+ * 盲按與開機專用的安全低振幅提示音（純淨正弦波 + 平滑淡入淡出，無爆音）
+ */
+void playBeepTone(float freqHz, uint32_t durationMs) {
+  if (freqHz < 24.0f || durationMs == 0) {
+    lockDACMid();
+    return;
+  }
+
+  const int beepAmp = min(dacAmplitude, 16);
+  const float scale = (float)beepAmp / 127.0f;
+  const uint32_t step = (uint32_t)(((double)freqHz * 4294967296.0) / (double)SYNTH_SAMPLE_RATE);
+  uint32_t phase = 0;
+
+  uint32_t totalSamples   = (uint32_t)((durationMs * SYNTH_SAMPLE_RATE) / 1000.0f);
+  uint32_t attackSamples  = (uint32_t)(0.008f * SYNTH_SAMPLE_RATE);
+  uint32_t releaseSamples = (uint32_t)(0.010f * SYNTH_SAMPLE_RATE);
+  if (attackSamples + releaseSamples > totalSamples) {
+    attackSamples  = totalSamples / 3;
+    releaseSamples = totalSamples / 3;
+  }
+
+  uint32_t nextTick = micros();
+  for (uint32_t i = 0; i < totalSamples; i++) {
+    if ((i & 0x3F) == 0) {
+      yield();
+    }
+    float env = 1.0f;
+    if (i < attackSamples && attackSamples > 0) {
+      env = (float)i / (float)attackSamples;
+    } else if (i >= totalSamples - releaseSamples && releaseSamples > 0) {
+      env = (float)(totalSamples - i) / (float)releaseSamples;
+    }
+
+    uint8_t idx = (uint8_t)(phase >> 24);
+    int offset = (int)((float)sineLUT[idx] * scale * env);
+    uint8_t val = (uint8_t)constrain(DAC_MID + offset, DAC_MID - 45, DAC_MID + 45);
+    dacWrite(DAC_LEFT_PIN, val);
+    dacWrite(DAC_RIGHT_PIN, val);
+    phase += step;
+
+    nextTick += SYNTH_PERIOD_US;
+    while ((int32_t)(micros() - nextTick) < 0) {}
+  }
+
+  lockDACMid();
+}
+
+void playBeepPattern(float freqHz, uint32_t toneMs, int count, uint32_t gapMs) {
+  for (int i = 0; i < count; i++) {
+    playBeepTone(freqHz, toneMs);
+    if (i + 1 < count && gapMs > 0) {
+      waitSilence(gapMs, false);
+    }
+  }
+  lockDACMid();
+}
+
 bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bool leftOn, bool rightOn, bool allowInterrupt) {
   int validCount = 0;
   uint32_t phases[MAX_CHORD_VOICES] = {0};
@@ -202,10 +302,8 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
 
   for (int v = 0; v < voiceCount && validCount < MAX_CHORD_VOICES; v++) {
     float f = freqs[v];
-    if (f >= 24.0f && f <= 9500.0f) {
-      // 32-bit 定點相位步進：(freq / sampleRate) * 2^32
-      steps[validCount] = (uint32_t)((f * 4294967296.0f) / SYNTH_SAMPLE_RATE);
-      // 超過 3500 Hz 自動關閉二次泛音，徹底避免高音區混疊破音
+    if (f >= 16.0f && f <= 10200.0f) {
+      steps[validCount] = (uint32_t)(((double)f * 4294967296.0) / (double)SYNTH_SAMPLE_RATE);
       useHarmonic[validCount] = musicBoxTimbre && (f <= 3500.0f);
       validCount++;
     }
@@ -223,7 +321,6 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
     releaseSamples = totalSamples / 3;
   }
 
-  // 多聲部動態正規化，兼顧飽滿度與 8-bit DAC 防削波
   static const float voiceGainTable[MAX_CHORD_VOICES + 1] = {0.0f, 1.00f, 0.62f, 0.45f, 0.36f};
   const float perVoiceScale = (voiceGainTable[validCount] * (float)dacAmplitude) / 127.0f;
 
@@ -235,7 +332,7 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
   bool interrupted = false;
 
   for (uint32_t i = 0; i < totalSamples; i++) {
-    // 每 ~3.8ms 檢查一次實體按鈕、Serial 與看門狗
+    // 每 ~3ms 檢查實體四鍵、Serial 與餵狗
     if ((i & 0x3F) == 0) {
       yield();
       if (allowInterrupt && shouldInterruptPlayback()) {
@@ -266,7 +363,7 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
     }
 
     int offset = (int)((float)mixed * perVoiceScale * env);
-    uint8_t val = (uint8_t)constrain(DAC_MID + offset, 128 - 52, 128 + 52);
+    uint8_t val = (uint8_t)constrain(DAC_MID + offset, DAC_MID - 52, DAC_MID + 52);
 
     dacWrite(DAC_LEFT_PIN,  leftOn  ? val : DAC_MID);
     dacWrite(DAC_RIGHT_PIN, rightOn ? val : DAC_MID);
@@ -275,7 +372,7 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
     while ((int32_t)(micros() - nextTick) < 0) {}
   }
 
-  // 若中途被按鈕或指令中斷，執行 ~10ms 平滑淡出避免喇叭爆音
+  // 若中途被按鈕或序列埠中斷，執行 10ms 平滑淡出防爆音
   if (interrupted && lastEnv > 0.01f) {
     const uint32_t fadeSamples = 220;
     for (uint32_t j = 0; j < fadeSamples; j++) {
@@ -287,7 +384,7 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
         phases[v] += steps[v];
       }
       int offset = (int)((float)mixed * perVoiceScale * env);
-      uint8_t val = (uint8_t)constrain(DAC_MID + offset, 76, 180);
+      uint8_t val = (uint8_t)constrain(DAC_MID + offset, DAC_MID - 52, DAC_MID + 52);
       dacWrite(DAC_LEFT_PIN,  leftOn  ? val : DAC_MID);
       dacWrite(DAC_RIGHT_PIN, rightOn ? val : DAC_MID);
       delayMicroseconds(SYNTH_PERIOD_US);
@@ -303,163 +400,15 @@ bool playNoteSmooth(float freqHz, uint32_t durationMs, bool leftOn, bool rightOn
   return playChordSmooth(single, 1, durationMs, leftOn, rightOn, allowInterrupt);
 }
 
-// ==================== 5. OLED 顯示 ====================
-void updateOLED(const char* line1, const char* line2, const char* line3) {
-  if (!oledOK) return;
-  display.clearDisplay();
-  display.setTextSize(1);
-  display.setTextColor(SSD1306_WHITE);
-  display.setCursor(0, 0);
-  display.println(line1);
-  display.drawLine(0, 12, 128, 12, SSD1306_WHITE);
-  display.setCursor(0, 20);
-  display.println(line2);
-  display.drawLine(0, 44, 128, 44, SSD1306_WHITE);
-  display.setCursor(0, 52);
-  display.println(line3);
-  display.display();
-}
-
-void refreshStatusOLED() {
-  char statusBar[32];
-  snprintf(statusBar, sizeof(statusBar), "A:%d %s %s",
-           dacAmplitude, musicBoxTimbre ? "BOX" : "SIN", speakerFoldMode ? "FOLD" : "FULL");
-
-  if (currentMode == MODE_MUTE) {
-    if (txtPlaylist.empty()) {
-      updateOLED("PAUSED / NO SD", "Check MicroSD .txt", statusBar);
-    } else {
-      String name = txtPlaylist[currentTrackIdx];
-      if (name.startsWith("/")) name = name.substring(1);
-      char header[32];
-      snprintf(header, sizeof(header), "PAUSED [%d/%d]", currentTrackIdx + 1, (int)txtPlaylist.size());
-      updateOLED(header, name.c_str(), "G33:Play G13/4:Track");
-    }
-  } else if (currentMode == MODE_TXT_PLAY) {
-    if (txtPlaylist.empty()) {
-      updateOLED("PLAY: NO .TXT", "No .txt on SD!", statusBar);
-    } else {
-      String name = txtPlaylist[currentTrackIdx];
-      if (name.startsWith("/")) name = name.substring(1);
-      char header[32];
-      snprintf(header, sizeof(header), "PLAY [%d/%d] %s",
-               currentTrackIdx + 1, (int)txtPlaylist.size(), loopSingle ? "1" : "ALL");
-      updateOLED(header, name.c_str(), statusBar);
-    }
-  } else if (currentMode == MODE_LIVE_KEY) {
-    updateOLED("MODE 3: 21-KEY", "Type z-m a-j q-u", "G33 / 0 Exit");
-  }
-}
-
-// ==================== 6. MicroSD .txt 掃描與多音和弦播放控制 ====================
+// ==================== 5. MicroSD .txt 掃描、/boot.txt 與譜面播放 ====================
 void closeCurrentSong() {
   if (currentSongFile) {
     currentSongFile.close();
   }
 }
 
-void scanTxtPlaylist() {
-  txtPlaylist.clear();
-  if (!sdOK) return;
-
-  int preferredIdx = -1;
-  File root = SD.open("/");
-  if (!root) return;
-  root.rewindDirectory();
-
-  File f = root.openNextFile();
-  while (f) {
-    if (!f.isDirectory()) {
-      String fname = String(f.name());
-      if (!fname.startsWith("/")) fname = "/" + fname;
-      String lower = fname;
-      lower.toLowerCase();
-      if (lower.endsWith(".txt") && !fname.startsWith("/.")) {
-        if (fname.equalsIgnoreCase("/song.txt")) {
-          preferredIdx = (int)txtPlaylist.size();
-        }
-        txtPlaylist.push_back(fname);
-      }
-    }
-    f.close();
-    f = root.openNextFile();
-  }
-  root.close();
-
-  if (preferredIdx > 0) {
-    String songPath = txtPlaylist[preferredIdx];
-    txtPlaylist.erase(txtPlaylist.begin() + preferredIdx);
-    txtPlaylist.insert(txtPlaylist.begin(), songPath);
-  }
-
-  Serial.printf("[SD] 掃描完成，共找到 %d 首 .txt 譜面：\n", (int)txtPlaylist.size());
-  for (size_t i = 0; i < txtPlaylist.size(); i++) {
-    Serial.printf("  [%d] %s\n", (int)i + 1, txtPlaylist[i].c_str());
-  }
-}
-
-bool openTrack(int idx) {
-  closeCurrentSong();
-  if (txtPlaylist.empty()) {
-    scanTxtPlaylist();
-    if (txtPlaylist.empty()) {
-      Serial.println("[錯誤] SD 卡根目錄找不到任何 .txt 譜面檔！");
-      return false;
-    }
-  }
-  currentTrackIdx = (idx + (int)txtPlaylist.size()) % (int)txtPlaylist.size();
-  String path = txtPlaylist[currentTrackIdx];
-  currentSongFile = SD.open(path.c_str());
-  if (!currentSongFile) {
-    Serial.printf("[錯誤] 無法開啟 %s\n", path.c_str());
-    return false;
-  }
-  Serial.printf("[播放] [%d/%d] %s (Amp=%d, Speed=%.2fx, Range=%s)\n",
-                currentTrackIdx + 1, (int)txtPlaylist.size(),
-                path.c_str(), dacAmplitude, speedScale,
-                speakerFoldMode ? "Folded" : "Full MIDI");
-  refreshStatusOLED();
-  return true;
-}
-
-void actionTogglePlayPause() {
-  if (currentMode == MODE_TXT_PLAY) {
-    closeCurrentSong();
-    currentMode = MODE_MUTE;
-    lockDACMid();
-    Serial.println("[暫停] 已停止播放並鎖定靜音。");
-    refreshStatusOLED();
-  } else {
-    currentMode = MODE_TXT_PLAY;
-    if (!openTrack(currentTrackIdx)) {
-      currentMode = MODE_MUTE;
-      refreshStatusOLED();
-    }
-  }
-}
-
-void actionNextTrack() {
-  if (txtPlaylist.empty()) scanTxtPlaylist();
-  if (!txtPlaylist.empty()) {
-    currentMode = MODE_TXT_PLAY;
-    openTrack(currentTrackIdx + 1);
-  } else {
-    refreshStatusOLED();
-  }
-}
-
-void actionPrevTrack() {
-  if (txtPlaylist.empty()) scanTxtPlaylist();
-  if (!txtPlaylist.empty()) {
-    currentMode = MODE_TXT_PLAY;
-    openTrack(currentTrackIdx - 1);
-  } else {
-    refreshStatusOLED();
-  }
-}
-
 /**
- * 支援舊版單音格式 (60,240,10) 與 v4.2 多音和弦格式 (48+60+64+67,240,10)
+ * 支援舊版單音格式 (60,240,10) 與多音和弦格式 (48+60+64+67,240,10)
  */
 bool parseCsvChordLine(String line, int* midiNotesOut, int &noteCountOut, uint32_t &durOut, uint32_t &gapOut) {
   line.trim();
@@ -502,19 +451,237 @@ bool parseCsvChordLine(String line, int* midiNotesOut, int &noteCountOut, uint32
   return true;
 }
 
+void scanTxtPlaylist() {
+  txtPlaylist.clear();
+  hasBootTxt = false;
+  bootTxtPath = "";
+  if (!sdOK) return;
+
+  int preferredIdx = -1;
+  File root = SD.open("/");
+  if (!root) return;
+  root.rewindDirectory();
+
+  File f = root.openNextFile();
+  while (f) {
+    if (!f.isDirectory()) {
+      String fname = String(f.name());
+      if (!fname.startsWith("/")) fname = "/" + fname;
+      String lower = fname;
+      lower.toLowerCase();
+
+      if (lower.endsWith(".txt") && !fname.startsWith("/.")) {
+        // /boot.txt 專供開機音效使用，不列入日常切歌清單
+        if (fname.equalsIgnoreCase("/boot.txt")) {
+          hasBootTxt = true;
+          bootTxtPath = fname;
+        } else {
+          if (fname.equalsIgnoreCase("/song.txt")) {
+            preferredIdx = (int)txtPlaylist.size();
+          }
+          txtPlaylist.push_back(fname);
+        }
+      }
+    }
+    f.close();
+    f = root.openNextFile();
+  }
+  root.close();
+
+  if (preferredIdx > 0) {
+    String songPath = txtPlaylist[preferredIdx];
+    txtPlaylist.erase(txtPlaylist.begin() + preferredIdx);
+    txtPlaylist.insert(txtPlaylist.begin(), songPath);
+  }
+
+  if (hasBootTxt) {
+    Serial.printf("[SD] 偵測到開機音效檔：%s（已排除於日常切歌清單外）\n", bootTxtPath.c_str());
+  } else {
+    Serial.println("[SD] 未偵測到 /boot.txt（開機將使用內建提示音）");
+  }
+
+  Serial.printf("[SD] 掃描完成，日常歌單共 %d 首 .txt 譜面：\n", (int)txtPlaylist.size());
+  for (size_t i = 0; i < txtPlaylist.size(); i++) {
+    Serial.printf("  [%d] %s\n", (int)i + 1, txtPlaylist[i].c_str());
+  }
+}
+
+void playOneShotTxtFile(const String &path) {
+  File bootFile = SD.open(path.c_str());
+  if (!bootFile) {
+    Serial.printf("[開機] 無法開啟 %s，略過開機音效。\n", path.c_str());
+    lockDACMid();
+    return;
+  }
+
+  Serial.printf("[開機] 播放開機音效檔：%s\n", path.c_str());
+  while (bootFile.available()) {
+    String line = bootFile.readStringUntil('\n');
+    int midiNotes[MAX_CHORD_VOICES] = {0};
+    int noteCount = 0;
+    uint32_t durMs = 0, gapMs = 0;
+    if (!parseCsvChordLine(line, midiNotes, noteCount, durMs, gapMs)) continue;
+
+    if (noteCount <= 0) {
+      if (!waitSilence(durMs + gapMs, true)) break;
+    } else {
+      float freqs[MAX_CHORD_VOICES] = {0};
+      for (int i = 0; i < noteCount; i++) {
+        freqs[i] = midiToFreq(midiNotes[i]);
+      }
+      if (!playChordSmooth(freqs, noteCount, durMs, true, true, true)) break;
+      if (gapMs > 0) {
+        if (!waitSilence(gapMs, true)) break;
+      }
+    }
+  }
+
+  bootFile.close();
+  lockDACMid();
+  Serial.println("[開機] 開機音效播放完畢，進入靜音待命 (DAC=128)。");
+}
+
+void runBootFeedback() {
+  if (!sdOK) {
+    Serial.println("[開機警示] MicroSD 掛載失敗 -> 播放 3 聲低沉警示音");
+    playBeepPattern(261.63f, 120, 3, 80);
+    return;
+  }
+
+  if (hasBootTxt) {
+    playOneShotTxtFile(bootTxtPath);
+  } else if (!txtPlaylist.empty()) {
+    Serial.println("[開機就緒] 找到 .txt 譜面 -> 播放上升就緒提示音");
+    playBeepTone(523.25f, 70);
+    waitSilence(20, false);
+    playBeepTone(783.99f, 70);
+  } else {
+    Serial.println("[開機提醒] MicroSD 無任何 .txt 譜面 -> 播放 2 聲低沉提示音");
+    playBeepPattern(329.63f, 120, 2, 80);
+  }
+
+  currentMode = MODE_MUTE;
+  lockDACMid();
+}
+
+bool openTrack(int idx) {
+  closeCurrentSong();
+  if (txtPlaylist.empty()) {
+    scanTxtPlaylist();
+    if (txtPlaylist.empty()) {
+      Serial.println("[錯誤] SD 卡根目錄找不到任何可播放的 .txt 譜面檔！");
+      playBeepPattern(329.63f, 100, 2, 70);
+      return false;
+    }
+  }
+
+  currentTrackIdx = (idx + (int)txtPlaylist.size()) % (int)txtPlaylist.size();
+  String path = txtPlaylist[currentTrackIdx];
+  currentSongFile = SD.open(path.c_str());
+  if (!currentSongFile) {
+    Serial.printf("[錯誤] 無法開啟 %s\n", path.c_str());
+    return false;
+  }
+
+  Serial.printf("[播放] [%d/%d] %s (Amp=%d, Speed=%.2fx, Timbre=%s, Loop=%s, Bass=%s)\n",
+                currentTrackIdx + 1, (int)txtPlaylist.size(),
+                path.c_str(), dacAmplitude, speedScale,
+                musicBoxTimbre ? "BOX" : "SIN",
+                loopSingle ? "SINGLE" : "ALL",
+                protectBass ? "PROTECT" : "FULL");
+  return true;
+}
+
+void actionTogglePlayPause() {
+  if (currentMode == MODE_LIVE_KEY) {
+    currentMode = MODE_MUTE;
+    lockDACMid();
+    Serial.println("[模式 0] 已透過實體播放鍵退出 21 鍵彈奏並鎖定靜音。");
+    return;
+  }
+
+  if (currentMode == MODE_TXT_PLAY) {
+    closeCurrentSong();
+    currentMode = MODE_MUTE;
+    lockDACMid();
+    Serial.println("[暫停] 已停止播放並鎖定靜音 (DAC=128)。");
+  } else {
+    currentMode = MODE_TXT_PLAY;
+    if (!openTrack(currentTrackIdx)) {
+      currentMode = MODE_MUTE;
+      lockDACMid();
+    }
+  }
+}
+
+void actionNextTrack() {
+  if (txtPlaylist.empty()) scanTxtPlaylist();
+  if (!txtPlaylist.empty()) {
+    currentMode = MODE_TXT_PLAY;
+    openTrack(currentTrackIdx + 1);
+  } else {
+    Serial.println("[提示] 歌單為空，無法切換下一首。");
+    playBeepPattern(329.63f, 100, 2, 70);
+  }
+}
+
+void actionPrevTrack() {
+  if (txtPlaylist.empty()) scanTxtPlaylist();
+  if (!txtPlaylist.empty()) {
+    currentMode = MODE_TXT_PLAY;
+    openTrack(currentTrackIdx - 1);
+  } else {
+    Serial.println("[提示] 歌單為空，無法切換上一首。");
+    playBeepPattern(329.63f, 100, 2, 70);
+  }
+}
+
+void actionToggleLoopMode(bool withBeep) {
+  loopSingle = !loopSingle;
+  Serial.printf("[循環] 切換為：%s\n", loopSingle ? "單曲循環 (SINGLE)" : "全部列表循環 (ALL)");
+  if (withBeep) {
+    if (loopSingle) {
+      // 單曲循環：2 聲短提示音 (880Hz, 80ms x 2, 間隔 60ms)
+      playBeepPattern(880.0f, 80, 2, 60);
+    } else {
+      // 全部列表循環：1 聲短提示音 (880Hz, 80ms)
+      playBeepPattern(880.0f, 80, 1, 0);
+    }
+  }
+}
+
+void actionToggleTimbre(bool withBeep) {
+  musicBoxTimbre = !musicBoxTimbre;
+  Serial.printf("[音色] 切換為：%s\n", musicBoxTimbre ? "音樂盒柔音 (BOX)" : "純淨正弦波 (SIN)");
+  if (withBeep) {
+    if (musicBoxTimbre) {
+      // 音樂盒柔音：1 聲低音提示音 (440Hz, 120ms)
+      playBeepPattern(440.0f, 120, 1, 0);
+    } else {
+      // 純淨正弦波：2 聲高音提示音 (1046.5Hz, 90ms x 2, 間隔 60ms)
+      playBeepPattern(1046.5f, 90, 2, 60);
+    }
+  }
+}
+
 void stepTxtPlayback() {
   if (!currentSongFile) {
     if (!openTrack(currentTrackIdx)) {
       currentMode = MODE_MUTE;
-      refreshStatusOLED();
+      lockDACMid();
       return;
     }
   }
 
   if (!currentSongFile.available()) {
     closeCurrentSong();
-    Serial.println("[完成] 本曲播放結束，切換下一首...");
+    Serial.println("[完成] 本曲播放結束，準備進入下一循環...");
     if (!waitSilence(600, true)) return;
+    if (txtPlaylist.empty()) {
+      currentMode = MODE_MUTE;
+      lockDACMid();
+      return;
+    }
     if (!loopSingle) {
       currentTrackIdx = (currentTrackIdx + 1) % (int)txtPlaylist.size();
     }
@@ -545,7 +712,7 @@ void stepTxtPlayback() {
   }
 }
 
-// ==================== 7. 21 鍵對照與自檢 ====================
+// ==================== 6. 21 鍵對照、安全自檢與說明選單 ====================
 int keyCharToMidi(char c) {
   c = tolower(c);
   switch (c) {
@@ -563,49 +730,54 @@ void runGentleSpeakerTest() {
   closeCurrentSong();
   currentMode = MODE_MUTE;
   hasRealSerialCmd();
-  Serial.printf("\n[自檢] 開始安全低振幅立體聲＋和弦測試 (Amp=%d)...\n", dacAmplitude);
+  Serial.printf("\n[自檢] 開始左右喇叭與立體聲和弦安全低振幅自檢 (Amp=%d)...\n", dacAmplitude);
 
-  updateOLED("TEST: LEFT CH", "GPIO 25 -> in L", "440Hz (A4)");
-  Serial.println("  1/4 左喇叭 (GPIO 25 -> in L) 440Hz...");
-  if (!playNoteSmooth(440.0f, 700, true, false, true)) { refreshStatusOLED(); return; }
-  if (!waitSilence(200, true)) { refreshStatusOLED(); return; }
+  Serial.println("  1/4 左喇叭 (D25 / GPIO 25 -> in L) 440Hz (A4)...");
+  if (!playNoteSmooth(440.0f, 700, true, false, true)) return;
+  if (!waitSilence(200, true)) return;
 
-  updateOLED("TEST: RIGHT CH", "GPIO 26 -> in R", "523Hz (C5)");
-  Serial.println("  2/4 右喇叭 (GPIO 26 -> in R) 523Hz...");
-  if (!playNoteSmooth(523.25f, 700, false, true, true)) { refreshStatusOLED(); return; }
-  if (!waitSilence(200, true)) { refreshStatusOLED(); return; }
+  Serial.println("  2/4 右喇叭 (D26 / GPIO 26 -> in R) 523.25Hz (C5)...");
+  if (!playNoteSmooth(523.25f, 700, false, true, true)) return;
+  if (!waitSilence(200, true)) return;
 
-  updateOLED("TEST: POLY CHORD", "C4 + E4 + G4 + C5", "4-Voice Mix");
-  Serial.println("  3/4 雙聲道 4 聲部和弦 (C4+E4+G4+C5)...");
+  Serial.println("  3/4 雙聲道立體聲 4 聲部和弦 (C4+E4+G4+C5)...");
   const float chord[] = {261.63f, 329.63f, 392.00f, 523.25f};
-  if (!playChordSmooth(chord, 4, 900, true, true, true)) { refreshStatusOLED(); return; }
-  if (!waitSilence(200, true)) { refreshStatusOLED(); return; }
+  if (!playChordSmooth(chord, 4, 900, true, true, true)) return;
+  if (!waitSilence(200, true)) return;
 
-  updateOLED("TEST: HIGH NOTE", "C6 -> C7 Clean", "Anti-Aliased");
   Serial.println("  4/4 高音清澈度測試 (C6 -> C7)...");
-  if (!playNoteSmooth(1046.50f, 400, true, true, true)) { refreshStatusOLED(); return; }
-  if (!waitSilence(80, true)) { refreshStatusOLED(); return; }
-  if (!playNoteSmooth(2093.00f, 450, true, true, true)) { refreshStatusOLED(); return; }
+  if (!playNoteSmooth(1046.50f, 400, true, true, true)) return;
+  if (!waitSilence(80, true)) return;
+  if (!playNoteSmooth(2093.00f, 450, true, true, true)) return;
 
   lockDACMid();
-  Serial.println("[自檢] 測試結束，已回到待機靜音。");
-  refreshStatusOLED();
+  Serial.println("[自檢] 測試結束，已回到待機靜音 (DAC=128)。");
 }
 
 void printHelpMenu() {
-  Serial.println("\n========= Serial & 實體三鍵操作速查 (v4.2 完整音域和弦版) =========");
-  Serial.println("  [實體鍵] GPIO 33 : 播放 / 暫停");
-  Serial.println("  [實體鍵] GPIO 13 : 上一首 (v4.2 新腳位)");
-  Serial.println("  [實體鍵] GPIO 4  : 下一首 (v4.2 新腳位)");
-  Serial.println("  [序列埠] '0' : 靜音鎖定 | 't' : 立體聲+和弦自檢 | '2' : 播放/暫停");
-  Serial.println("  [序列埠] 'n'/'b' : 下一首/上一首 | 'l' : 列出 SD 檔 | 'w' : 切音色");
-  Serial.println("  [序列埠] 'f' : 切換完整原曲音域 / 小喇叭折返模式");
-  Serial.println("  [序列埠] '['/']' : 調速度 | '-'/'+' : 調振幅 | 'r' : 單曲/全部循環");
-  Serial.println("  [序列埠] '3' : 21 鍵即時彈奏 ('0' 退出) | 'h' : 顯示本說明");
-  Serial.println("===================================================================\n");
+  Serial.println("\n========= Universe Rhythm v4.2 無螢幕實體四鍵 & Serial 操作速查 =========");
+  Serial.println("  [實體按鈕 1] D27 (GPIO 27) : 上一首 .txt 譜面");
+  Serial.println("  [實體按鈕 2] D33 (GPIO 33) : 播放 / 暫停 (或退出 21 鍵彈奏)");
+  Serial.println("  [實體按鈕 3] TX2 (GPIO 17) : 下一首 .txt 譜面");
+  Serial.println("  [實體按鈕 4] RX2 (GPIO 16) : 短按 (<1s) 切循環 [1聲=全部 / 2聲=單曲]");
+  Serial.println("                               長按 (>=1s) 切音色 [1低=音樂盒 / 2高=正弦波]");
+  Serial.println("  -----------------------------------------------------------------------");
+  Serial.println("  [序列埠 115200] '0'     : 靜音鎖定 (DAC=128)");
+  Serial.println("                  't'     : 左右喇叭與立體聲安全低振幅自檢");
+  Serial.println("                  '2'/'p' : 播放 / 暫停 .txt 譜面");
+  Serial.println("                  'n'/'b' : 下一首 / 上一首");
+  Serial.println("                  'l'     : 列出 MicroSD .txt 歌單 (含 /boot.txt 狀態)");
+  Serial.println("                  '+'/'-' : 調整數位振幅 (4 ~ 45，預設 18)");
+  Serial.println("                  '['/']' : 調整播放速度 (0.50x ~ 2.00x)");
+  Serial.println("                  'w'     : 切換音色 (音樂盒柔音 / 純淨正弦波)");
+  Serial.println("                  'r'     : 切換循環模式 (全部連播 / 單曲循環)");
+  Serial.println("                  'f'     : 切換音域模式 (預設完整原 MIDI 音域 / <MIDI 48 低頻護盆)");
+  Serial.println("                  '3'     : 21 鍵即時彈奏 ('0' 或按實體播放鍵退出)");
+  Serial.println("                  'h'/'?' : 顯示本說明");
+  Serial.println("=========================================================================\n");
 }
 
-// ==================== 8. 處理實體按鈕與序列埠指令 ====================
+// ==================== 7. 處理實體四鍵與序列埠指令 ====================
 void handleButtonEvents() {
   pollButtons();
   if (pendingBtnEvent == BTN_NONE) return;
@@ -614,17 +786,25 @@ void handleButtonEvents() {
   pendingBtnEvent = BTN_NONE;
 
   switch (ev) {
-    case BTN_PLAY:
-      Serial.println("[實體鍵] 按下「播放 / 暫停」(GPIO 33)");
-      actionTogglePlayPause();
-      break;
     case BTN_PREV:
-      Serial.println("[實體鍵] 按下「上一首」(GPIO 13)");
+      Serial.println("[實體鍵 1] 按下「上一首」(D27 / GPIO 27)");
       actionPrevTrack();
       break;
+    case BTN_PLAY:
+      Serial.println("[實體鍵 2] 按下「播放 / 暫停」(D33 / GPIO 33)");
+      actionTogglePlayPause();
+      break;
     case BTN_NEXT:
-      Serial.println("[實體鍵] 按下「下一首」(GPIO 4)");
+      Serial.println("[實體鍵 3] 按下「下一首」(TX2 / GPIO 17)");
       actionNextTrack();
+      break;
+    case BTN_FUNC_SHORT:
+      Serial.println("[實體鍵 4] 短按「切換循環模式」(RX2 / GPIO 16)");
+      actionToggleLoopMode(true);
+      break;
+    case BTN_FUNC_LONG:
+      Serial.println("[實體鍵 4] 長按「切換合成音色」(RX2 / GPIO 16)");
+      actionToggleTimbre(true);
       break;
     default:
       break;
@@ -639,8 +819,7 @@ void handleSerialCommands() {
       if (c == '0') {
         currentMode = MODE_MUTE;
         lockDACMid();
-        Serial.println("[模式 0] 已退出 21 鍵彈奏並鎖定靜音。");
-        refreshStatusOLED();
+        Serial.println("[模式 0] 已退出 21 鍵彈奏並鎖定靜音 (DAC=128)。");
         return;
       }
       if (c == ' ') {
@@ -662,7 +841,6 @@ void handleSerialCommands() {
         currentMode = MODE_MUTE;
         lockDACMid();
         Serial.println("[模式 0] 靜音鎖定 (DAC=128)。");
-        refreshStatusOLED();
         break;
       case '2':
       case 'p':
@@ -680,47 +858,37 @@ void handleSerialCommands() {
       case 'l':
       case 'L':
         scanTxtPlaylist();
-        refreshStatusOLED();
         break;
       case '+':
       case '=':
         dacAmplitude = constrain(dacAmplitude + 3, 4, 45);
         Serial.printf("[音量] 數位振幅 = %d / 45\n", dacAmplitude);
-        refreshStatusOLED();
         break;
       case '-':
       case '_':
         dacAmplitude = constrain(dacAmplitude - 3, 4, 45);
         Serial.printf("[音量] 數位振幅 = %d / 45\n", dacAmplitude);
-        refreshStatusOLED();
         break;
       case ']':
         speedScale = constrain(speedScale + 0.10f, 0.50f, 2.00f);
         Serial.printf("[速度] 播放倍率 = %.2fx\n", speedScale);
-        refreshStatusOLED();
         break;
       case '[':
         speedScale = constrain(speedScale - 0.10f, 0.50f, 2.00f);
         Serial.printf("[速度] 播放倍率 = %.2fx\n", speedScale);
-        refreshStatusOLED();
         break;
       case 'w':
       case 'W':
-        musicBoxTimbre = !musicBoxTimbre;
-        Serial.printf("[音色] 切換為：%s\n", musicBoxTimbre ? "音樂盒柔音 (BOX)" : "純淨正弦波 (SIN)");
-        refreshStatusOLED();
-        break;
-      case 'f':
-      case 'F':
-        speakerFoldMode = !speakerFoldMode;
-        Serial.printf("[音域] 切換為：%s\n", speakerFoldMode ? "小喇叭保護折返 (48~96)" : "完整復刻原 MIDI 音域 (FULL)");
-        refreshStatusOLED();
+        actionToggleTimbre(false);
         break;
       case 'r':
       case 'R':
-        loopSingle = !loopSingle;
-        Serial.printf("[循環] 切換為：%s\n", loopSingle ? "單曲循環" : "全部連播");
-        refreshStatusOLED();
+        actionToggleLoopMode(false);
+        break;
+      case 'f':
+      case 'F':
+        protectBass = !protectBass;
+        Serial.printf("[低頻] 切換為：%s\n", protectBass ? "低頻護盆保護 (<MIDI 48 升八度)" : "完整原 MIDI 音域");
         break;
       case 't':
       case 'T':
@@ -730,8 +898,7 @@ void handleSerialCommands() {
         closeCurrentSong();
         currentMode = MODE_LIVE_KEY;
         lockDACMid();
-        Serial.println("[模式 3] 進入 21 鍵即時彈奏（輸入 0 或按實體播放鍵退出）。");
-        refreshStatusOLED();
+        Serial.println("[模式 3] 進入 21 鍵即時彈奏（輸入 '0' 或按實體播放鍵退出）。");
         break;
       case 'h':
       case 'H':
@@ -742,36 +909,29 @@ void handleSerialCommands() {
   }
 }
 
-// ==================== 9. 初始化與主迴圈 ====================
+// ==================== 8. 初始化與主迴圈 ====================
 void setup() {
+  // 第一時間關閉無線射頻降低底噪
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
   btStop();
 
   initSineLUT();
 
-  // 初始化三顆實體按鈕（內建上拉電阻）
-  pinMode(BTN_PLAY_PIN, INPUT_PULLUP);
+  // 初始化四顆實體按鈕（內建上拉電阻）
   pinMode(BTN_PREV_PIN, INPUT_PULLUP);
+  pinMode(BTN_PLAY_PIN, INPUT_PULLUP);
   pinMode(BTN_NEXT_PIN, INPUT_PULLUP);
+  pinMode(BTN_FUNC_PIN, INPUT_PULLUP);
 
+  // 開機 DAC 軟啟動斜坡 (0 -> 128)，防止喇叭突發爆音
   softRampDAC(0, DAC_MID);
 
   Serial.begin(115200);
   delay(400);
-  Serial.println("\n=============================================================");
-  Serial.println("  Universe Rhythm — ESP32 + PAM8403 (v4.2 完整音域和弦三鍵版)");
-  Serial.println("=============================================================");
-
-  Wire.begin(OLED_SDA_PIN, OLED_SCL_PIN, 100000);
-  if (display.begin(SSD1306_SWITCHCAPVCC, OLED_I2C_ADDR)) {
-    oledOK = true;
-    Serial.println("[OK] SSD1306 OLED (GPIO 21/32) 初始化成功");
-    updateOLED("Universe Rhythm", "v4.2 Poly FullRange", "Init MicroSD...");
-  } else {
-    oledOK = false;
-    Serial.println("[提示] 未偵測到 OLED，略過顯示繼續執行");
-  }
+  Serial.println("\n=================================================================");
+  Serial.println("  Universe Rhythm — ESP32 + PAM8403 (v4.2 無螢幕實體四鍵脫機版)");
+  Serial.println("=================================================================");
 
   SPI.begin(SPI_SCK_PIN, SPI_MISO_PIN, SPI_MOSI_PIN, SD_CS_PIN);
   if (SD.begin(SD_CS_PIN, SPI, 4000000)) {
@@ -780,11 +940,13 @@ void setup() {
     scanTxtPlaylist();
   } else {
     sdOK = false;
-    Serial.println("[警告] MicroSD 掛載失敗！請檢查 CS=5/18/19/23 與 5V 供電");
+    Serial.println("[警告] MicroSD 掛載失敗！請檢查 CS=5/18/19/23 與 VIN 5V 供電");
   }
 
   printHelpMenu();
-  refreshStatusOLED();
+
+  // 執行開機提示音或 /boot.txt，結束後自動鎖定 DAC=128 靜音待命
+  runBootFeedback();
 }
 
 void loop() {

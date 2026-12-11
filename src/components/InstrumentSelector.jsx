@@ -12,6 +12,7 @@ import {
   BAND_FIXED_SLOT_COUNT,
   BAND_PRESETS,
   BAND_SLOT_FAMILIES,
+  DEFAULT_SOLO_PITCH_MODE,
   SOLO_PITCH_MODES,
 } from '../utils/scoreModeFilter';
 
@@ -69,7 +70,7 @@ const InstrumentSelector = memo(({
   const selectedTones = useMemo(() => normalizeToneList(tone), [tone]);
   const [isBlendMode, setIsBlendMode] = useState(Array.isArray(tone) && tone.length > 1);
   const [sourceCategoryFilter, setSourceCategoryFilter] = useState('all');
-  const soloPitchMode = instrumentConfig?.soloPitchMode || 'natural';
+  const soloPitchMode = instrumentConfig?.soloPitchMode || DEFAULT_SOLO_PITCH_MODE;
 
   const visibleInstruments = useMemo(() => {
     if (sourceCategoryFilter === 'all') return ALL_INSTRUMENTS;

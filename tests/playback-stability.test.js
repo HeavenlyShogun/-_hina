@@ -192,6 +192,11 @@ test('applyPlaybackMode supports solo pitch modes, band slot roles/solo, and orc
     playback: { bpm: 120, resolution: 480 },
   };
 
+  // Solo default mode (chromatic) preserves full-range original MIDI pitches and accidentals without folding
+  const soloDefault = applyPlaybackMode(baseScore, 'solo', 'violin');
+  assert.equal(soloDefault.events.length, 3);
+  assert.deepEqual(soloDefault.events.map((e) => e.midi), [60, 61, 40]);
+
   // Solo natural mode drops percussion and accidentals (61 = C#4), folds 40 (E2) to 52 (E3)
   const soloNatural = applyPlaybackMode(baseScore, 'solo', 'violin', { soloPitchMode: 'natural' });
   assert.equal(soloNatural.events.length, 2);

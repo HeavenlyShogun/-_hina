@@ -13,10 +13,12 @@ const LYRE_KEYS = {
 export const BAND_FIXED_SLOT_COUNT = 5;
 export const BAND_SLOT_FAMILIES = ['melody', 'chords', 'bass', 'drums', 'melody'];
 
+export const DEFAULT_SOLO_PITCH_MODE = 'chromatic';
+
 export const SOLO_PITCH_MODES = [
-  { id: 'natural', label: '21鍵自然音 (預設)', description: '僅保留 C3–B5 白鍵自然音，過濾黑鍵升降音' },
+  { id: 'chromatic', label: '全音域原音高 (預設)', description: '完整保留原始 MIDI 半音與八度音域，不折疊或截斷音高' },
   { id: 'snap', label: '21鍵半音吸附', description: '將黑鍵升降音自動吸附至鄰近琴鍵，保留完整旋律線' },
-  { id: 'chromatic', label: '全音域原音高', description: '完整保留原始 MIDI 半音與八度音域，不折疊音高' },
+  { id: 'natural', label: '21鍵自然音', description: '僅保留 C3–B5 白鍵自然音，過濾黑鍵升降音' },
 ];
 
 export const BAND_PRESETS = [
@@ -150,7 +152,7 @@ export function applyPlaybackMode(normalized, mode = 'solo', selectedTone = 'pia
   let events = base.events ?? [];
 
   if (safeMode === 'solo') {
-    const soloPitchMode = instrumentConfig?.soloPitchMode || 'natural';
+    const soloPitchMode = instrumentConfig?.soloPitchMode || DEFAULT_SOLO_PITCH_MODE;
     events = events.flatMap((event) => {
       if (isPercussionEvent(event)) return [];
       if (event.midi === null || event.midi === undefined || !Number.isFinite(Number(event.midi))) {
@@ -162,14 +164,17 @@ export function applyPlaybackMode(normalized, mode = 'solo', selectedTone = 'pia
         const visualPitch = snappedForVisual !== null ? NATURAL_NAMES[snappedForVisual % 12] : null;
         const visualOctave = snappedForVisual !== null ? Math.floor(snappedForVisual / 12) - 1 : null;
         const visualNoteName = visualPitch && visualOctave !== null ? `${visualPitch}${visualOctave}` : null;
+        const rawFrequency = Number(event.frequency);
+        const frequency = Number.isFinite(rawFrequency) && rawFrequency > 0
+          ? rawFrequency
+          : 440 * (2 ** ((rawMidi - 69) / 12));
         return [{
           ...event,
           trackId: 'main',
           midi: rawMidi,
           k: visualNoteName ? (LYRE_KEYS[visualNoteName] ?? event.k) : event.k,
-          frequency: 440 * (2 ** ((rawMidi - 69) / 12)),
+          frequency,
           midiSampleSet: null,
-          simultaneousNotes: 1,
         }];
       }
 
@@ -189,9 +194,9 @@ export function applyPlaybackMode(normalized, mode = 'solo', selectedTone = 'pia
         k: LYRE_KEYS[noteName],
         frequency: 440 * (2 ** ((midi - 69) / 12)),
         midiSampleSet: null,
-        simultaneousNotes: 1,
       }];
     });
+    events = countSimultaneous(events);
     return { ...base, events, playback: { ...base.playback, tone: selectedTone, midiOriginalSampleSets: [] } };
   }
 
