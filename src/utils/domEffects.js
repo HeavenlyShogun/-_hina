@@ -36,7 +36,7 @@ export function createRippleDOM(keyK) {
   let ripple = rippleCache.get(keyK);
   if (!ripple?.isConnected) {
     ripple = document.createElement('div');
-    ripple.className = 'key-ripple-layer absolute inset-0 rounded-full pointer-events-none';
+    ripple.className = 'key-ripple-layer pointer-events-none absolute inset-0 rounded-[1.15rem]';
     container.appendChild(ripple);
     rippleCache.set(keyK, ripple);
   }
@@ -44,4 +44,15 @@ export function createRippleDOM(keyK) {
   ripple.classList.remove('ripple-active');
   void ripple.offsetWidth;
   ripple.classList.add('ripple-active');
+}
+
+export function dispatchCosmicNoteEvent(detail = {}) {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
+    return;
+  }
+  try {
+    window.dispatchEvent(new CustomEvent('piano-key-attack', { detail }));
+  } catch {
+    // Ignore in restricted non-DOM environments
+  }
 }

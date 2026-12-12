@@ -84,12 +84,47 @@ body {
 }
 
 .lyre-key-aura {
-  display: none;
+  position: absolute;
+  inset: -4px;
+  z-index: 0;
+  border-radius: 1.35rem;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.92);
+  background: radial-gradient(circle, rgba(103, 232, 249, 0.55) 0%, rgba(129, 140, 248, 0.28) 48%, transparent 74%);
+  filter: blur(8px);
+  transition: opacity 70ms ease-out, transform 90ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.lyre-key-aura[data-active='true'] {
+.lyre-key-aura[data-active='true'],
+.key-wrapper:has(.lyre-key-button.playing-active) .lyre-key-aura {
   opacity: 1;
-  transform: scale(1.14);
+  transform: scale(1.1);
+  transition: opacity 20ms ease-out, transform 25ms ease-out;
+}
+
+.key-ripple-layer {
+  z-index: 25;
+  opacity: 0;
+  border: 2px solid rgba(165, 243, 252, 0.92);
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.72), inset 0 0 12px rgba(254, 240, 138, 0.35);
+  transform: scale(0.76);
+  will-change: transform, opacity;
+}
+
+.key-ripple-layer.ripple-active {
+  animation: key-ripple-burst 340ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes key-ripple-burst {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.84);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.32);
+  }
 }
 
 .lyre-key-button {
@@ -817,18 +852,18 @@ body {
 
 .lyre-key-button[data-active='true'],
 .lyre-key-button.playing-active {
-  transform: translateY(3px) scale(0.985);
-  border-color: rgba(175, 251, 255, 0.98);
+  transform: translateY(5px) scale(0.96);
+  border-color: rgba(224, 249, 255, 1);
   background:
-    radial-gradient(circle at 50% 16%, rgba(255, 255, 255, 0.8), transparent 34%),
-    linear-gradient(145deg, rgba(66, 236, 255, 0.86), rgba(48, 177, 230, 0.68) 48%, rgba(130, 125, 255, 0.68));
+    radial-gradient(circle at 50% 14%, rgba(255, 255, 255, 0.94), transparent 38%),
+    linear-gradient(145deg, rgba(103, 232, 249, 0.96), rgba(56, 189, 248, 0.84) 46%, rgba(129, 140, 248, 0.84));
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.85),
-    inset 0 -10px 24px rgba(21, 88, 165, 0.22),
-    0 3px 0 rgba(5, 27, 58, 0.54),
-    0 0 26px rgba(73, 224, 255, 0.48),
-    0 0 58px rgba(106, 121, 255, 0.22);
-  transition: transform 70ms ease-out, background 80ms ease-out, border-color 80ms ease-out;
+    inset 0 2px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -10px 24px rgba(14, 116, 144, 0.28),
+    0 2px 0 rgba(5, 27, 58, 0.62),
+    0 0 32px rgba(103, 232, 249, 0.72),
+    0 0 64px rgba(129, 140, 248, 0.34);
+  transition: transform 24ms cubic-bezier(0.16, 1, 0.3, 1), background 32ms ease-out, border-color 32ms ease-out, box-shadow 32ms ease-out;
 }
 
 .lyre-key-button[data-active='true']::after,
@@ -1684,3 +1719,52 @@ body {
     padding: 0.45rem 0.5rem;
   }
 }
+
+/* Ultra-transparent performance keyboard in top-bar-only immersion mode */
+.app-shell[data-ui-mode='clear'] #lyre-keyboard [data-ui-panel='true'],
+.app-shell[data-ui-mode='clear'] #lyre-keyboard [data-ui-panel='true']:hover,
+.app-shell[data-ui-mode='clear'] #lyre-keyboard [data-ui-panel='true']:focus-within {
+  opacity: 1;
+}
+
+.app-shell .universe-keyboard-frame[data-transparent-overlay='true'] {
+  border-color: rgba(148, 226, 255, 0.18);
+  background: linear-gradient(180deg, rgba(4, 12, 30, 0.06), rgba(4, 10, 26, 0.14));
+  box-shadow: 0 18px 48px rgba(2, 6, 23, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(2px) saturate(108%);
+  -webkit-backdrop-filter: blur(2px) saturate(108%);
+}
+
+.app-shell .universe-keyboard-frame[data-transparent-overlay='true']::before {
+  opacity: 0;
+}
+
+.app-shell .universe-keyboard-frame[data-transparent-overlay='true'] .lyre-key-button {
+  border-color: rgba(165, 236, 255, 0.32);
+  background: linear-gradient(155deg, rgba(186, 240, 255, 0.05), rgba(10, 22, 52, 0.1));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 3px 0 rgba(4, 12, 32, 0.18);
+}
+
+.app-shell .universe-keyboard-frame[data-transparent-overlay='true'] .lyre-key-button::before {
+  opacity: 0.16;
+}
+
+.app-shell .universe-keyboard-frame[data-transparent-overlay='true'] .lyre-key-button:hover {
+  border-color: rgba(165, 243, 252, 0.78);
+  background: linear-gradient(155deg, rgba(186, 240, 255, 0.16), rgba(30, 58, 110, 0.2));
+}
+
+.app-shell .universe-keyboard-frame[data-transparent-overlay='true'] .lyre-key-button[data-active='true'],
+.app-shell .universe-keyboard-frame[data-transparent-overlay='true'] .lyre-key-button.playing-active {
+  border-color: rgba(224, 249, 255, 0.98);
+  background:
+    radial-gradient(circle at 50% 14%, rgba(255, 255, 255, 0.88), transparent 44%),
+    linear-gradient(145deg, rgba(103, 232, 249, 0.68), rgba(56, 189, 248, 0.56) 48%, rgba(129, 140, 248, 0.6));
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.9),
+    0 0 28px rgba(103, 232, 249, 0.78),
+    0 0 56px rgba(129, 140, 248, 0.34);
+}
+

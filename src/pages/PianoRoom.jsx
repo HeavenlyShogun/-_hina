@@ -31,9 +31,46 @@ const PianoRoom = memo(({
   currentQueueIndex = -1,
   playlist = {},
   onAddDefaultsToPlaylist,
+  keyboardCollapsed = false,
+  clearKeyboardOpen = false,
+  onToggleKeyboardCollapsed,
+  onRestoreFullUi,
+  recorder = null,
+  songCard = null,
 }) => {
   const midiDeviceCount = Array.isArray(midiInput?.devices) ? midiInput.devices.length : 0;
   const playlistCount = Array.isArray(playlist?.queue) ? playlist.queue.length : 0;
+  const isClearMode = uiMode === 'clear';
+
+  if (isClearMode) {
+    return (
+      <section
+        id="workspace-panel-stage"
+        role="tabpanel"
+        aria-labelledby="workspace-tab-stage"
+        className="flex min-h-[calc(100vh-88px)] w-full flex-col items-center justify-end pb-4"
+      >
+        {clearKeyboardOpen ? (
+          <PianoKeys
+            activeKeys={activeKeys}
+            accidentals={accidentals}
+            onKeyActivate={onKeyActivate}
+            onKeyDeactivate={onKeyDeactivate}
+            onToggleSharp={onToggleSharp}
+            progressBarRef={progressBarRef}
+            uiMode={uiMode}
+            onPanelPointerDown={onPanelPointerDown}
+            isCollapsed={false}
+            isTransparentOverlay
+            onToggleCollapsed={onToggleKeyboardCollapsed}
+            onRestoreFullUi={onRestoreFullUi}
+            recorder={recorder}
+            songCard={songCard}
+          />
+        ) : null}
+      </section>
+    );
+  }
 
   return (
     <section
@@ -44,7 +81,7 @@ const PianoRoom = memo(({
     >
       <div className="universe-stage-heading" data-ui-panel="true" aria-hidden="true">
         <span className="workspace-kicker">COSMIC PERFORMANCE STAGE</span>
-        <span className="stage-heading-note">21-KEY HOLOGRAPHIC LYRE</span>
+        <span className="stage-heading-note">FULL-RANGE HOLOGRAPHIC LYRE</span>
       </div>
 
       <div className="universe-transport-wrap">
@@ -67,6 +104,10 @@ const PianoRoom = memo(({
         progressBarRef={progressBarRef}
         uiMode={uiMode}
         onPanelPointerDown={onPanelPointerDown}
+        isCollapsed={keyboardCollapsed}
+        onToggleCollapsed={onToggleKeyboardCollapsed}
+        recorder={recorder}
+        songCard={songCard}
       />
 
       <div

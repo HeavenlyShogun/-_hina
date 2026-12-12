@@ -39,7 +39,15 @@ export function resolveAudioSampleBaseUrls(envMap = import.meta.env ?? {}) {
 const RESOLVED_SAMPLE_BASE_URLS = resolveAudioSampleBaseUrls();
 const MIDI_JS_SOUNDFONT_BASE_URL = RESOLVED_SAMPLE_BASE_URLS.soundfontBaseUrl;
 const TONEJS_INSTRUMENTS_BASE_URL = RESOLVED_SAMPLE_BASE_URLS.toneSamplesBaseUrl;
-const MIDI_JS_SAMPLE_NOTES = ['C2', 'E2', 'G2', 'B2', 'D3', 'F3', 'A3', 'C4', 'E4', 'G4', 'B4', 'D5', 'F5', 'A5', 'C6', 'E6', 'G6'];
+const MIDI_JS_SAMPLE_NOTES = [
+  'A0', 'C1', 'F1', 'A1',
+  'C2', 'F2', 'A2',
+  'C3', 'F3', 'A3',
+  'C4', 'F4', 'A4',
+  'C5', 'F5', 'A5',
+  'C6', 'F6', 'A6',
+  'C7', 'F7', 'C8',
+];
 const DENSE_NOTE_GAIN_FLOOR = 0.16;
 const DENSE_NOTE_GAIN_ATTACK_SEC = 0.008;
 const VOICE_STEAL_FADE_SEC = 0.05;
@@ -56,11 +64,62 @@ const PIANO_TONE_SHAPING = {
 };
 
 const VALID_OSCILLATOR_TYPES = new Set(['sine', 'square', 'sawtooth', 'triangle']);
-const SAMPLE_LIBRARY_CONFIG = {
+
+// Complete GM Drum Map (MIDI 35..81) -> verified Pearl Master Studio kit pieces with natural fixed playbackRate
+const GM_DRUM_PIECE_MAP = {
+  35: { piece: 'kick', rate: 0.94 },
+  36: { piece: 'kick', rate: 1.0 },
+  37: { piece: 'snare', rate: 1.28, gain: 0.72 },
+  38: { piece: 'snare', rate: 1.0 },
+  39: { piece: 'snare', rate: 1.18, gain: 0.85 },
+  40: { piece: 'snare', rate: 1.08 },
+  41: { piece: 'tom-low', rate: 0.88 },
+  42: { piece: 'hihat-closed', rate: 1.0 },
+  43: { piece: 'tom-low', rate: 1.0 },
+  44: { piece: 'hihat-closed', rate: 0.92, gain: 0.85 },
+  45: { piece: 'tom-mid', rate: 0.92 },
+  46: { piece: 'hihat-open', rate: 1.0 },
+  47: { piece: 'tom-mid', rate: 1.04 },
+  48: { piece: 'tom-high', rate: 0.98 },
+  49: { piece: 'crash', rate: 1.0 },
+  50: { piece: 'tom-high', rate: 1.14 },
+  51: { piece: 'ride', rate: 1.0 },
+  52: { piece: 'crash', rate: 0.86 },
+  53: { piece: 'ride', rate: 1.22 },
+  54: { piece: 'hihat-open', rate: 1.26, gain: 0.72 },
+  55: { piece: 'crash', rate: 1.18, gain: 0.85 },
+  56: { piece: 'snare', rate: 1.38, gain: 0.65 },
+  57: { piece: 'crash', rate: 1.08 },
+  59: { piece: 'ride', rate: 1.08 },
+};
+
+function resolveGmDrumPiece(midi) {
+  const rounded = Math.round(Number(midi) || 36);
+  if (GM_DRUM_PIECE_MAP[rounded]) {
+    return GM_DRUM_PIECE_MAP[rounded];
+  }
+  if (rounded <= 36) return { piece: 'kick', rate: 1.0 };
+  if (rounded <= 40) return { piece: 'snare', rate: 1.0 };
+  if (rounded === 42 || rounded === 44) return { piece: 'hihat-closed', rate: 1.0 };
+  if (rounded === 46) return { piece: 'hihat-open', rate: 1.0 };
+  if (rounded <= 45) return { piece: 'tom-low', rate: 1.0 };
+  if (rounded <= 48) return { piece: 'tom-mid', rate: 1.0 };
+  if (rounded <= 50) return { piece: 'tom-high', rate: 1.0 };
+  if (rounded === 51 || rounded === 53 || rounded === 59) return { piece: 'ride', rate: 1.0 };
+  if (rounded >= 52 && rounded <= 58) return { piece: 'crash', rate: 1.0 };
+  if (rounded >= 60 && rounded <= 68) return { piece: 'tom-high', rate: 1.18, gain: 0.82 };
+  return { piece: 'hihat-closed', rate: 1.15, gain: 0.78 };
+}
+
+export const SAMPLE_LIBRARY_CONFIG = {
+  // Core resident 88-key Piano — exact verified ToneJS Instruments WAV files (all HTTP 200)
   piano: {
     source: 'direct',
+    pinned: true,
     baseUrl: `${TONEJS_INSTRUMENTS_BASE_URL}/piano/`,
     samples: [
+      { noteName: 'C1', url: 'C1.wav' },
+      { noteName: 'A1', url: 'A1.wav' },
       { noteName: 'C2', url: 'C2.wav' },
       { noteName: 'F2', url: 'F2.wav' },
       { noteName: 'A2', url: 'A2.wav' },
@@ -74,18 +133,47 @@ const SAMPLE_LIBRARY_CONFIG = {
       { noteName: 'F5', url: 'F5.wav' },
       { noteName: 'A5', url: 'A5.wav' },
       { noteName: 'C6', url: 'C6.wav' },
+      { noteName: 'C7', url: 'C7.wav' },
+      { noteName: 'A7', url: 'A7.wav' },
+      { noteName: 'C8', url: 'C8.wav' },
     ],
   },
   'acoustic-guitar': {
     source: 'direct',
     baseUrl: `${TONEJS_INSTRUMENTS_BASE_URL}/guitar-acoustic/`,
     samples: [
+      { noteName: 'D2', url: 'D2.wav' },
       { noteName: 'E2', url: 'E2.wav' },
+      { noteName: 'F2', url: 'F2.wav' },
       { noteName: 'A2', url: 'A2.wav' },
       { noteName: 'D3', url: 'D3.wav' },
+      { noteName: 'F3', url: 'F3.wav' },
       { noteName: 'G3', url: 'G3.wav' },
       { noteName: 'B3', url: 'B3.wav' },
+      { noteName: 'C4', url: 'C4.wav' },
+      { noteName: 'D4', url: 'D4.wav' },
       { noteName: 'E4', url: 'E4.wav' },
+      { noteName: 'G4', url: 'G4.wav' },
+      { noteName: 'A4', url: 'A4.wav' },
+      { noteName: 'B4', url: 'B4.wav' },
+      { noteName: 'C5', url: 'C5.wav' },
+    ],
+  },
+  cello: {
+    source: 'direct',
+    baseUrl: `${TONEJS_INSTRUMENTS_BASE_URL}/cello/`,
+    samples: [
+      { noteName: 'C2', url: 'C2.wav' },
+      { noteName: 'E2', url: 'E2.wav' },
+      { noteName: 'G2', url: 'G2.wav' },
+      { noteName: 'A2', url: 'A2.wav' },
+      { noteName: 'C3', url: 'C3.wav' },
+      { noteName: 'E3', url: 'E3.wav' },
+      { noteName: 'G3', url: 'G3.wav' },
+      { noteName: 'A3', url: 'A3.wav' },
+      { noteName: 'C4', url: 'C4.wav' },
+      { noteName: 'E4', url: 'E4.wav' },
+      { noteName: 'G4', url: 'G4.wav' },
       { noteName: 'A4', url: 'A4.wav' },
       { noteName: 'C5', url: 'C5.wav' },
     ],
@@ -94,6 +182,7 @@ const SAMPLE_LIBRARY_CONFIG = {
     source: 'direct',
     baseUrl: `${TONEJS_INSTRUMENTS_BASE_URL}/harp/`,
     samples: [
+      { noteName: 'C3', url: 'C3.wav' },
       { noteName: 'E3', url: 'E3.wav' },
       { noteName: 'G3', url: 'G3.wav' },
       { noteName: 'B3', url: 'B3.wav' },
@@ -119,37 +208,38 @@ const SAMPLE_LIBRARY_CONFIG = {
       { noteName: 'C6', url: 'C6.wav' },
       { noteName: 'E6', url: 'E6.wav' },
       { noteName: 'A6', url: 'A6.wav' },
+      { noteName: 'C7', url: 'C7.wav' },
     ],
   },
+  'tongue-drum': {
+    source: 'midi-js-mp3',
+    instrument: 'vibraphone',
+    samples: MIDI_JS_SAMPLE_NOTES,
+  },
   'steel-drums': {
-    source: 'midi-js',
+    source: 'midi-js-mp3',
     instrument: 'steel_drums',
-    samples: ['C4', 'E4', 'G4', 'B4', 'D5', 'F5', 'A5', 'C6'],
+    samples: MIDI_JS_SAMPLE_NOTES,
   },
   'electric-guitar-clean': {
-    source: 'midi-js',
+    source: 'midi-js-mp3',
     instrument: 'electric_guitar_clean',
-    samples: ['C2', 'E2', 'G2', 'B2', 'D3', 'F3', 'A3', 'C4', 'E4', 'G4', 'B4', 'D5', 'F5', 'A5'],
+    samples: MIDI_JS_SAMPLE_NOTES,
   },
   'pearl-acoustic-drums': {
     source: 'direct',
+    isDrumKit: true,
     baseUrl: 'https://oramics.github.io/sampled/DRUMS/pearl-master-studio/samples/',
     samples: [
-      { noteName: 'B1', midi: 35, url: 'kick-01.wav' },
-      { noteName: 'C2', midi: 36, url: 'kick-01.wav' },
-      { noteName: 'D2', midi: 38, url: 'snare-01.wav' },
-      { noteName: 'E2', midi: 40, url: 'snare-01.wav' },
-      { noteName: 'F2', midi: 41, url: 'tom-03.wav' },
-      { noteName: 'F#2', midi: 42, url: 'hihat-closed.wav' },
-      { noteName: 'G2', midi: 43, url: 'tom-02.wav' },
-      { noteName: 'G#2', midi: 44, url: 'hihat-closed.wav' },
-      { noteName: 'A2', midi: 45, url: 'tom-02.wav' },
-      { noteName: 'A#2', midi: 46, url: 'hihat-open.wav' },
-      { noteName: 'B2', midi: 47, url: 'tom-01.wav' },
-      { noteName: 'C3', midi: 48, url: 'tom-01.wav' },
-      { noteName: 'C#3', midi: 49, url: 'crash-01.wav' },
-      { noteName: 'D3', midi: 50, url: 'tom-01.wav' },
-      { noteName: 'D#3', midi: 51, url: 'ride-01.wav' },
+      { noteName: 'C2', midi: 36, piece: 'kick', url: 'kick-01.wav' },
+      { noteName: 'D2', midi: 38, piece: 'snare', url: 'snare-01.wav' },
+      { noteName: 'F2', midi: 41, piece: 'tom-low', url: 'tom-03.wav' },
+      { noteName: 'F#2', midi: 42, piece: 'hihat-closed', url: 'hihat-closed.wav' },
+      { noteName: 'G2', midi: 43, piece: 'tom-mid', url: 'tom-02.wav' },
+      { noteName: 'A#2', midi: 46, piece: 'hihat-open', url: 'hihat-open.wav' },
+      { noteName: 'B2', midi: 47, piece: 'tom-high', url: 'tom-01.wav' },
+      { noteName: 'C#3', midi: 49, piece: 'crash', url: 'crash-01.wav' },
+      { noteName: 'D#3', midi: 51, piece: 'ride', url: 'ride-01.wav' },
     ],
   },
 };
@@ -735,12 +825,28 @@ export class AudioEngine {
     return this.unlockSync();
   }
 
+  preloadCorePiano() {
+    if (this.sourcePreference === 'synthesized') {
+      return Promise.resolve(null);
+    }
+    return this.loadSampleSet('piano').catch((error) => {
+      console.warn('Core resident piano preload failed.', error);
+      return null;
+    });
+  }
+
   async prepareTone(tone, playback = {}) {
     const context = this.init();
     const effectivePreference = playback?.sourcePreference ?? this.sourcePreference ?? 'auto';
     if (effectivePreference === 'synthesized') {
       return context;
     }
+
+    // Keep the core grand piano permanently warm & resident in memory
+    if (!this.sampleSets.has('piano') && !this.sampleSetLoads.has('piano')) {
+      this.preloadCorePiano();
+    }
+
     const requestedToneNames = this.normalizeToneList(tone);
     const toneNames = [...new Set([
       ...requestedToneNames,
@@ -750,6 +856,8 @@ export class AudioEngine {
       ? [...new Set((playback?.midiOriginalSampleSets ?? []).filter(Boolean))]
       : [];
 
+    // Deduplicated single-fetch loading into Web Audio AudioBuffers (avoids redundant Tone.Sampler double-fetch
+    // and ensures every instrument passes through reverbBus, pianoTimbre, and accurate drum mapping).
     await Promise.all([
       ...toneNames.map((toneName) => {
         const adapter = this.getInstrumentAdapter(toneName);
@@ -761,6 +869,9 @@ export class AudioEngine {
         }
 
         const config = this.resolveRenderConfig({ tone: toneName }, 1);
+        if (config.engine === 'polysynth') {
+          return this.getTonePolySynth(toneName, config);
+        }
         if (config.engine !== 'sampler' || !config.sampleSet) {
           return null;
         }
@@ -770,25 +881,8 @@ export class AudioEngine {
           return null;
         });
       }),
-      ...toneNames.map((toneName) => {
-        const config = this.resolveRenderConfig({ tone: toneName }, 1);
-        if (config.engine === 'sampler' && config.sampleSet) {
-          return this.loadToneSampler(config.sampleSet, config).catch((error) => {
-            console.warn(`Tone.Sampler "${config.sampleSet}" is unavailable.`, error);
-            return null;
-          });
-        }
-        if (config.engine === 'polysynth') {
-          return this.getTonePolySynth(toneName, config);
-        }
-        return null;
-      }),
       ...midiOriginalSampleSets.map((sampleSet) => this.loadSampleSet(sampleSet).catch((error) => {
         console.warn(`MIDI original sampler "${sampleSet}" is unavailable.`, error);
-        return null;
-      })),
-      ...midiOriginalSampleSets.map((sampleSet) => this.loadToneSampler(sampleSet, { sampleSet }).catch((error) => {
-        console.warn(`MIDI original Tone.Sampler "${sampleSet}" is unavailable.`, error);
         return null;
       })),
     ]);
@@ -838,7 +932,7 @@ export class AudioEngine {
     return 'idle';
   }
 
-  async prepareToneWithDeadline(tone, playback = {}, maxWaitMs = 650) {
+  async prepareToneWithDeadline(tone, playback = {}, maxWaitMs = 3200) {
     const context = this.init();
     const effectivePreference = playback?.sourcePreference ?? this.sourcePreference ?? 'auto';
     if (effectivePreference === 'synthesized') {
@@ -881,33 +975,41 @@ export class AudioEngine {
     const sourcePreference = options.sourcePreference ?? this.sourcePreference ?? 'auto';
     const safeOutputGain = Number.isFinite(Number(options.outputGain))
       ? Math.max(0, Math.min(1.4, Number(options.outputGain)))
-      : 0.65;
+      : 0.68;
 
     if (sourcePreference !== 'synthesized') {
       await this.prepareToneWithDeadline(targetTone, {
         sourcePreference,
         ...(options.sampleSet ? { midiOriginalSampleSets: [options.sampleSet] } : {}),
-      }, 450).catch(() => null);
+      }, 2800).catch(() => null);
     }
 
     const now = context.currentTime + 0.01;
     const isDrums = toneNames.includes('drums') || toneNames.includes('acoustic-drums') || options.sampleSet === 'pearl-acoustic-drums';
     if (isDrums) {
-      const drumNotes = [36, 42, 38];
-      drumNotes.forEach((drumMidi, idx) => {
-        this.scheduleNote(midiToFrequency(drumMidi), now + idx * 0.12, 0.18, {
+      // Audition a crisp 4-beat band groove (Kick -> Hi-Hat -> Snare -> Kick+Crash)
+      const groove = [
+        { midi: 36, offset: 0.0, velocity: 0.96 },
+        { midi: 42, offset: 0.14, velocity: 0.72 },
+        { midi: 38, offset: 0.28, velocity: 0.92 },
+        { midi: 42, offset: 0.42, velocity: 0.7 },
+        { midi: 36, offset: 0.56, velocity: 0.95 },
+        { midi: 49, offset: 0.56, velocity: 0.8 },
+      ];
+      groove.forEach((hit) => {
+        this.scheduleNote(midiToFrequency(hit.midi), now + hit.offset, 0.28, {
           tone: targetTone,
           ...(options.sampleSet ? { engine: 'sampler', sampleSet: options.sampleSet } : {}),
           sourcePreference,
           outputGain: safeOutputGain,
           reverb: options.reverb ?? true,
-          velocity: 0.88,
+          velocity: hit.velocity,
         });
       });
       return true;
     }
 
-    this.scheduleNote(freq, now, options.duration ?? 0.42, {
+    this.scheduleNote(freq, now, options.duration ?? 0.55, {
       tone: targetTone,
       ...(options.sampleSet ? { engine: 'sampler', sampleSet: options.sampleSet } : {}),
       sourcePreference,
@@ -1063,19 +1165,16 @@ export class AudioEngine {
   }
 
   buildVoice(context, safeFrequency, startTime, noteDuration, config, voiceMeta = {}) {
-    if (config.engine === 'sampler') {
-      const toneVoice = this._buildToneSamplerVoice(
-        context,
-        safeFrequency,
-        startTime,
-        noteDuration,
-        config,
-        voiceMeta,
-      );
-      if (toneVoice) {
-        return toneVoice;
-      }
+    const isDrumVoice = Boolean(
+      config.isDrumKit
+      || config.sampleSet === 'pearl-acoustic-drums'
+      || config.tone === 'drums'
+      || config.tone === 'acoustic-drums',
+    );
 
+    if (config.engine === 'sampler') {
+      // Prefer Web Audio AudioBuffer sampler first so pianoTimbre, hammerNoise, reverbBus,
+      // and zero-pitch-shift GM drum mapping are always honored cleanly.
       const sampledVoice = this._buildSamplerVoice(
         context,
         safeFrequency,
@@ -1087,6 +1186,24 @@ export class AudioEngine {
       if (sampledVoice) {
         return sampledVoice;
       }
+
+      if (!isDrumVoice) {
+        const toneVoice = this._buildToneSamplerVoice(
+          context,
+          safeFrequency,
+          startTime,
+          noteDuration,
+          config,
+          voiceMeta,
+        );
+        if (toneVoice) {
+          return toneVoice;
+        }
+      }
+    }
+
+    if (isDrumVoice) {
+      return this._buildDrumSynthVoice(context, safeFrequency, startTime, noteDuration, config, voiceMeta);
     }
 
     if (config.engine === 'polysynth') {
@@ -1104,6 +1221,167 @@ export class AudioEngine {
     }
 
     return this._buildSynthVoice(context, safeFrequency, startTime, noteDuration, config, voiceMeta);
+  }
+
+  _buildDrumSynthVoice(context, safeFrequency, startTime, noteDuration, config, voiceMeta = {}) {
+    const midi = Math.round(frequencyToMidi(safeFrequency));
+    const { piece, gain: pieceGain = 1 } = resolveGmDrumPiece(midi);
+    const noteVelocity = clamp(Number(config.velocity ?? DEFAULT_RENDER_CONFIG.velocity) || 0.85, 0.05, 1);
+    const outputGain = Math.max(Number(config.outputGain) || DEFAULT_RENDER_CONFIG.outputGain, 0);
+    const reverbAmount = Math.max(Number(config.reverbAmount) || 0, 0) * 0.45;
+    const denseGain = Math.max(Number(config.denseGainScale) || 1, DENSE_NOTE_GAIN_FLOOR);
+    const baseGain = Math.max(0.0001, noteVelocity * outputGain * denseGain * pieceGain * (config.pk ?? 0.9));
+
+    const envelopeGain = context.createGain();
+    const dryGain = context.createGain();
+    dryGain.gain.value = 1;
+    const wetGain = context.createGain();
+    wetGain.gain.value = reverbAmount;
+    envelopeGain.connect(dryGain);
+    envelopeGain.connect(wetGain);
+    dryGain.connect(this.compressor);
+    wetGain.connect(this.reverbBus);
+
+    const oscillators = [];
+    const extraNodes = [];
+    let noiseSource = null;
+    let noiseGain = null;
+    let stopTime = startTime + 0.35;
+
+    if (piece === 'kick') {
+      const osc = context.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(148, startTime);
+      osc.frequency.exponentialRampToValueAtTime(44, startTime + 0.085);
+      osc.frequency.exponentialRampToValueAtTime(34, startTime + 0.28);
+      envelopeGain.gain.setValueAtTime(0.0001, startTime);
+      envelopeGain.gain.linearRampToValueAtTime(baseGain * 1.15, startTime + 0.003);
+      envelopeGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.3);
+      osc.connect(envelopeGain);
+      oscillators.push(osc);
+      stopTime = startTime + 0.32;
+    } else if (piece === 'snare') {
+      const bodyOsc = context.createOscillator();
+      bodyOsc.type = 'triangle';
+      bodyOsc.frequency.setValueAtTime(215, startTime);
+      bodyOsc.frequency.exponentialRampToValueAtTime(128, startTime + 0.075);
+      const bodyGain = context.createGain();
+      bodyGain.gain.setValueAtTime(baseGain * 0.55, startTime);
+      bodyGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.14);
+      bodyOsc.connect(bodyGain);
+      bodyGain.connect(envelopeGain);
+      oscillators.push(bodyOsc);
+      extraNodes.push(bodyGain);
+
+      if (this.breathNoiseBuffer) {
+        noiseSource = context.createBufferSource();
+        noiseSource.buffer = this.breathNoiseBuffer;
+        const snareFilter = context.createBiquadFilter();
+        snareFilter.type = 'bandpass';
+        snareFilter.frequency.value = 2100;
+        snareFilter.Q.value = 0.85;
+        noiseGain = context.createGain();
+        noiseGain.gain.setValueAtTime(0.0001, startTime);
+        noiseGain.gain.linearRampToValueAtTime(baseGain * 2.2, startTime + 0.002);
+        noiseGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.2);
+        noiseSource.connect(snareFilter);
+        snareFilter.connect(noiseGain);
+        noiseGain.connect(envelopeGain);
+        extraNodes.push(snareFilter);
+      }
+
+      envelopeGain.gain.setValueAtTime(1, startTime);
+      envelopeGain.gain.setValueAtTime(1, startTime + 0.22);
+      stopTime = startTime + 0.24;
+    } else if (piece === 'hihat-closed' || piece === 'hihat-open' || piece === 'crash' || piece === 'ride') {
+      const decaySec = piece === 'hihat-closed' ? 0.065 : (piece === 'hihat-open' ? 0.32 : (piece === 'ride' ? 0.45 : 0.68));
+      const hpFreq = piece === 'crash' ? 4600 : (piece === 'ride' ? 5800 : 7200);
+      if (this.breathNoiseBuffer) {
+        noiseSource = context.createBufferSource();
+        noiseSource.buffer = this.breathNoiseBuffer;
+        const hp = context.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = hpFreq;
+        noiseGain = context.createGain();
+        noiseGain.gain.setValueAtTime(0.0001, startTime);
+        noiseGain.gain.linearRampToValueAtTime(baseGain * 1.9, startTime + 0.002);
+        noiseGain.gain.exponentialRampToValueAtTime(0.0001, startTime + decaySec);
+        noiseSource.connect(hp);
+        hp.connect(noiseGain);
+        noiseGain.connect(envelopeGain);
+        extraNodes.push(hp);
+      }
+      // Subtle metallic shimmer oscillator
+      const metalOsc = context.createOscillator();
+      metalOsc.type = 'square';
+      metalOsc.frequency.setValueAtTime(piece === 'ride' ? 840 : 620, startTime);
+      const metalFilter = context.createBiquadFilter();
+      metalFilter.type = 'highpass';
+      metalFilter.frequency.value = hpFreq;
+      const metalGain = context.createGain();
+      metalGain.gain.setValueAtTime(baseGain * 0.14, startTime);
+      metalGain.gain.exponentialRampToValueAtTime(0.0001, startTime + decaySec * 0.85);
+      metalOsc.connect(metalFilter);
+      metalFilter.connect(metalGain);
+      metalGain.connect(envelopeGain);
+      oscillators.push(metalOsc);
+      extraNodes.push(metalFilter, metalGain);
+
+      envelopeGain.gain.setValueAtTime(1, startTime);
+      stopTime = startTime + decaySec + 0.04;
+    } else {
+      // Resonant acoustic tom (low / mid / high)
+      const startFreq = piece === 'tom-low' ? 125 : (piece === 'tom-mid' ? 172 : 230);
+      const endFreq = piece === 'tom-low' ? 68 : (piece === 'tom-mid' ? 96 : 132);
+      const osc = context.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(startFreq, startTime);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, startTime + 0.18);
+      envelopeGain.gain.setValueAtTime(0.0001, startTime);
+      envelopeGain.gain.linearRampToValueAtTime(baseGain * 0.95, startTime + 0.003);
+      envelopeGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.28);
+      osc.connect(envelopeGain);
+      oscillators.push(osc);
+      stopTime = startTime + 0.3;
+    }
+
+    const primaryOsc = oscillators[0] ?? null;
+    const voice = {
+      sourceType: 'oscillator',
+      mode: voiceMeta.mode ?? 'scheduled',
+      importance: voiceMeta.importance ?? 0,
+      liveVoiceKey: voiceMeta.liveVoiceKey ?? null,
+      startTime,
+      endTime: voiceMeta.endTime ?? stopTime,
+      stopTime,
+      releaseAt: null,
+      isReleased: false,
+      cleaned: false,
+      oscillator: primaryOsc,
+      oscillators,
+      envelopeGain,
+      dryGain,
+      wetGain,
+      noiseSource,
+      noiseGain,
+      timbreNodes: extraNodes,
+    };
+
+    this.activeVoices.add(voice);
+    if (primaryOsc) {
+      primaryOsc.onended = () => this.cleanupVoice(voice);
+    } else if (noiseSource) {
+      noiseSource.onended = () => this.cleanupVoice(voice);
+    }
+    oscillators.forEach((osc) => {
+      osc.start(startTime);
+      osc.stop(stopTime);
+    });
+    if (noiseSource) {
+      noiseSource.start(startTime);
+      noiseSource.stop(stopTime);
+    }
+    return voice;
   }
 
   buildLayeredVoices(toneNames, context, safeFrequency, startTime, noteDuration, noteConfig = {}, voiceMeta = {}) {
@@ -1553,22 +1831,35 @@ export class AudioEngine {
   }
 
   _buildSamplerVoice(context, safeFrequency, startTime, noteDuration, config, voiceMeta = {}) {
-    const sample = this.pickSample(config.sampleSet, safeFrequency);
+    const isDrumKit = Boolean(
+      config.isDrumKit
+      || config.sampleSet === 'pearl-acoustic-drums'
+      || SAMPLE_LIBRARY_CONFIG[config.sampleSet]?.isDrumKit,
+    );
+    const drumMapping = isDrumKit ? resolveGmDrumPiece(frequencyToMidi(safeFrequency)) : null;
+    const sample = isDrumKit
+      ? this.pickDrumSample(config.sampleSet, drumMapping?.piece)
+      : this.pickSample(config.sampleSet, safeFrequency);
     if (!sample?.buffer) {
       return null;
     }
 
     const outputGain = Math.max(Number(config.outputGain) || 0, 0);
-    const reverbAmount = Math.max(Number(config.reverbAmount) || 0, 0);
-    const playbackRate = Math.max(safeFrequency / sample.frequency, 0.125);
+    const reverbAmount = Math.max(Number(config.reverbAmount) || 0, 0) * (isDrumKit ? 0.45 : 1);
+    const playbackRate = isDrumKit
+      ? clamp(Number(drumMapping?.rate) || 1, 0.5, 2)
+      : Math.max(safeFrequency / sample.frequency, 0.125);
     const noteVelocity = Math.max(Number(config.velocity ?? DEFAULT_RENDER_CONFIG.velocity) || 0, 0);
     const timbreCurve = config.pianoTimbre ? getPianoTimbreCurve(safeFrequency, noteVelocity) : null;
     const denseGain = Math.max(Number(config.denseGainScale) || 1, DENSE_NOTE_GAIN_FLOOR);
+    const drumPieceGain = isDrumKit ? (drumMapping?.gain ?? 1) : 1;
     const peak = Math.max(
       0.0001,
-      noteVelocity * (config.pk ?? 1) * outputGain * denseGain * (timbreCurve?.gain ?? 1),
+      noteVelocity * (config.pk ?? 1) * outputGain * denseGain * drumPieceGain * (timbreCurve?.gain ?? 1),
     );
-    const sustainUntil = Math.max(startTime + noteDuration, startTime + 0.04);
+    const sustainUntil = isDrumKit
+      ? startTime + Math.max(sample.buffer.duration / playbackRate, 0.12)
+      : Math.max(startTime + noteDuration, startTime + 0.04);
     const releaseDuration = Math.max((config.release ?? 0.28) * (timbreCurve?.releaseScale ?? 1), 0.05);
     const sampleStartOffset = Math.min(
       Math.max(Number(config.sampleStartOffset) || 0, 0),
@@ -1967,7 +2258,7 @@ export class AudioEngine {
       }
     }
     const resolvedSampleConfig = sampleConfig ?? {
-      source: 'midi-js',
+      source: 'midi-js-mp3',
       instrument: String(sampleSetId).slice(3) || 'acoustic_grand_piano',
       samples: MIDI_JS_SAMPLE_NOTES,
     };
@@ -1977,55 +2268,75 @@ export class AudioEngine {
       ? this.loadMidiJsSoundfont(resolvedSampleConfig.instrument)
       : Promise.resolve(null);
 
-    const loadPromise = soundfontEntriesPromise.then((soundfontEntries) => (
-      Promise.allSettled(resolvedSampleConfig.samples.map(async (sampleEntry) => {
-        const noteName = typeof sampleEntry === 'string' ? sampleEntry : sampleEntry?.noteName;
-        const midi = Number(sampleEntry?.midi) || noteNameToMidi(noteName);
-        if (!Number.isFinite(midi)) {
-          return null;
-        }
+    const loadPromise = soundfontEntriesPromise.then(async (soundfontEntries) => {
+      const decodeEntries = async (entriesSource, mode) => Promise.allSettled(
+        resolvedSampleConfig.samples.map(async (sampleEntry) => {
+          const noteName = typeof sampleEntry === 'string' ? sampleEntry : sampleEntry?.noteName;
+          const midi = Number(sampleEntry?.midi) || noteNameToMidi(noteName);
+          if (!Number.isFinite(midi)) {
+            return null;
+          }
 
-        const normalizedNoteName = normalizeMidiJsNoteName(noteName);
-        const url = resolvedSampleConfig.source === 'midi-js'
-          ? soundfontEntries?.[normalizedNoteName] ?? soundfontEntries?.[noteName]
-          : resolveSampleUrl(
-            resolvedSampleConfig.baseUrl,
-            sampleEntry?.url ?? `${noteName}.mp3`,
-          );
+          const normalizedNoteName = normalizeMidiJsNoteName(noteName);
+          let url;
+          if (mode === 'midi-js-mp3') {
+            url = `${MIDI_JS_SOUNDFONT_BASE_URL}/${resolvedSampleConfig.instrument}-mp3/${encodeURIComponent(normalizedNoteName)}.mp3`;
+          } else if (mode === 'midi-js') {
+            url = entriesSource?.[normalizedNoteName] ?? entriesSource?.[noteName];
+          } else {
+            url = resolveSampleUrl(
+              resolvedSampleConfig.baseUrl,
+              sampleEntry?.url ?? `${noteName}.mp3`,
+            );
+          }
 
-        if (!url) {
-          return null;
-        }
+          if (!url) {
+            return null;
+          }
 
-        const response = await fetchCachedWithTimeout(url, { mode: 'cors' }, SAMPLE_LOAD_TIMEOUT_MS);
+          const response = await fetchCachedWithTimeout(url, { mode: 'cors' }, SAMPLE_LOAD_TIMEOUT_MS);
 
-        if (!response.ok) {
-          throw new Error(`Failed to load sample: ${url}`);
-        }
+          if (!response.ok) {
+            throw new Error(`Failed to load sample: ${url}`);
+          }
 
-        const arrayBuffer = await response.arrayBuffer();
-        const buffer = await context.decodeAudioData(arrayBuffer.slice(0));
+          const arrayBuffer = await response.arrayBuffer();
+          const buffer = await context.decodeAudioData(arrayBuffer.slice(0));
 
-        return {
-          id: normalizedNoteName,
-          midi,
-          frequency: midiToFrequency(midi),
-          buffer,
-        };
-      }))
-    ))
-      .then((results) => {
-        const loadedSet = results
+          return {
+            id: normalizedNoteName,
+            midi,
+            piece: sampleEntry?.piece ?? null,
+            frequency: midiToFrequency(midi),
+            buffer,
+          };
+        }),
+      );
+
+      let results = await decodeEntries(soundfontEntries, resolvedSampleConfig.source);
+      let loadedSet = results
+        .filter((result) => result.status === 'fulfilled' && result.value)
+        .map((result) => result.value)
+        .sort((left, right) => left.midi - right.midi);
+
+      // Automatic fallback from individual MP3s to monolithic -mp3.js if a mirror only serves bundles
+      if (!loadedSet.length && resolvedSampleConfig.source === 'midi-js-mp3') {
+        const fallbackEntries = await this.loadMidiJsSoundfont(resolvedSampleConfig.instrument);
+        results = await decodeEntries(fallbackEntries, 'midi-js');
+        loadedSet = results
           .filter((result) => result.status === 'fulfilled' && result.value)
           .map((result) => result.value)
           .sort((left, right) => left.midi - right.midi);
-        if (!loadedSet.length) {
-          throw new Error(`No usable samples loaded for "${sampleSetId}".`);
-        }
-        this.sampleSets.set(sampleSetId, loadedSet);
-        this.sampleSetLoads.delete(sampleSetId);
-        return loadedSet;
-      })
+      }
+
+      if (!loadedSet.length) {
+        throw new Error(`No usable samples loaded for "${sampleSetId}".`);
+      }
+
+      this.sampleSets.set(sampleSetId, loadedSet);
+      this.sampleSetLoads.delete(sampleSetId);
+      return loadedSet;
+    })
       .catch((error) => {
         this.sampleSetLoads.delete(sampleSetId);
         this.failedSampleLoads.set(sampleFailKey, Date.now());
@@ -2073,6 +2384,18 @@ export class AudioEngine {
 
     this.sampleSetLoads.set(cacheKey, loadPromise);
     return loadPromise;
+  }
+
+  pickDrumSample(sampleSetId, piece) {
+    const samples = this.sampleSets.get(sampleSetId);
+    if (!Array.isArray(samples) || !samples.length) {
+      return null;
+    }
+    if (piece) {
+      const exact = samples.find((sample) => sample.piece === piece);
+      if (exact) return exact;
+    }
+    return samples[0];
   }
 
   pickSample(sampleSetId, targetFrequency) {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_SCORE_PARAMS, KEY_INFO_MAP } from '../constants/music';
 import audioEngine from '../services/audioEngine';
 import playbackController from '../services/playbackController';
+import { dispatchCosmicNoteEvent } from '../utils/domEffects';
 import { normalizeScoreSource } from '../utils/score';
 import { applyPlaybackMode } from '../utils/scoreModeFilter';
 
@@ -113,6 +114,18 @@ export function useScorePlayback({
         }
         onKeyVisualAttack?.(key, event);
       },
+      onVisualCosmicNote: (event) => {
+        dispatchCosmicNoteEvent({
+          key: event?.k ?? null,
+          midi: event?.midi ?? null,
+          frequency: event?.frequency ?? null,
+          velocity: event?.v ?? 0.85,
+          isPercussion: Boolean(event?.isPercussion),
+          durationSec: event?.durationSec ?? 0.35,
+          tone: event?.tone ?? playbackConfigRef.current.audioConfig?.tone ?? 'piano',
+          source: 'playback',
+        });
+      },
       onVisualRelease: onKeyVisualRelease,
       onVisualReset,
       onProgressUpdate: (progress) => {
@@ -212,6 +225,7 @@ export function useScorePlayback({
       void audioEngine.unlockSync().then(() => {
         const current = playbackConfigRef.current;
         audioEngine.setReverbEnabled(current.audioConfig?.reverb);
+        audioEngine.preloadCorePiano();
         if (current.audioConfig?.tone) {
           audioEngine.prepareTone(current.audioConfig.tone, {
             sourcePreference: current.audioConfig?.sourcePreference ?? 'auto',
@@ -432,7 +446,7 @@ export function useScorePlayback({
     await audioEngine.prepareToneWithDeadline(
       playback?.tone ?? playbackConfigRef.current.audioConfig?.tone,
       playback,
-      650,
+      3200,
     );
     await playbackController.play(audioEngine.audioContext, buildSnapshot());
   }, [buildSnapshot, loadCurrentScore, showToast, stopAll]);
@@ -457,7 +471,7 @@ export function useScorePlayback({
           await audioEngine.prepareToneWithDeadline(
             playback?.tone ?? playbackConfigRef.current.audioConfig?.tone,
             playback,
-            650,
+            3200,
           );
           await playbackController.resume(buildSnapshot());
         });
@@ -507,7 +521,7 @@ export function useScorePlayback({
       await audioEngine.prepareToneWithDeadline(
         playback?.tone ?? source?.audioConfig?.tone ?? playbackConfigRef.current.audioConfig?.tone,
         playback,
-        650,
+        3200,
       );
       audioEngine.setReverbEnabled(
         source?.audioConfig?.reverb
@@ -546,7 +560,7 @@ export function useScorePlayback({
         await audioEngine.prepareToneWithDeadline(
           playback?.tone ?? playbackConfigRef.current.audioConfig?.tone,
           playback,
-          650,
+          3200,
         );
         await playbackController.resume(buildSnapshot());
       });
@@ -604,14 +618,21 @@ export function useScorePlayback({
   const resolveLiveTone = useCallback((current) => {
     const fallbackTone = current.audioConfig?.tone;
     if (current.playbackMode === 'band') {
-      const bandEntries = Object.values(current.instrumentConfig?.band ?? {});
+      const bandEntries = Object.values(current.instrumentConfig?.bandSlots ?? current.instrumentConfig?.band ?? {});
       const hasSolo = bandEntries.some((slot) => slot?.solo && slot?.active !== false);
-      const activeTones = bandEntries
-        .filter((slot) => slot?.active !== false && (!hasSolo || slot?.solo))
+      const activeSlots = bandEntries.filter((slot) => slot?.active !== false && (!hasSolo || slot?.solo));
+      const melodicTones = activeSlots
+        .filter((slot) => hasSolo || (slot?.family !== 'drums' && slot?.tone !== 'drums' && slot?.tone !== 'acoustic-drums'))
         .map((slot) => slot?.tone)
         .filter((toneId) => toneId && toneId !== 'midi-original');
-      if (activeTones.length > 0) {
-        return Array.from(new Set(activeTones));
+      if (melodicTones.length > 0) {
+        return Array.from(new Set(melodicTones));
+      }
+      const anyTones = activeSlots
+        .map((slot) => slot?.tone)
+        .filter((toneId) => toneId && toneId !== 'midi-original');
+      if (anyTones.length > 0) {
+        return Array.from(new Set(anyTones));
       }
     } else if (current.playbackMode === 'orchestra') {
       const orchEntries = Object.values(current.instrumentConfig?.orchestra ?? {});
@@ -696,6 +717,32 @@ export function useScorePlayback({
       }
     };
 
+    const resolvedMidi = Number.isFinite(Number(meta?.midi))
+      ? Math.max(0, Math.min(127, Math.round(Number(meta.midi) + globalOffset)))
+      : (frequency ? Math.max(0, Math.min(127, Math.round(69 + 12 * Math.log2(frequency / 440)))) : null);
+
+    // Fire tactile key visual + cosmic starlight synchronously before Web Audio scheduling
+    if (keyK || resolvedMidi !== null) {
+      onKeyVisualAttack(keyK, {
+        source: meta?.source ?? 'manual',
+        frequency,
+        midi: resolvedMidi,
+        velocity: resolvedVelocity,
+        tone: resolvedTone,
+        ...meta,
+      });
+    }
+
+    dispatchCosmicNoteEvent({
+      key: keyK ?? null,
+      midi: resolvedMidi,
+      frequency,
+      velocity: resolvedVelocity,
+      isPercussion: resolvedTone === 'drums' || resolvedTone === 'acoustic-drums',
+      tone: resolvedTone,
+      source: meta?.source ?? 'manual',
+    });
+
     if (frequency && !activeLiveVoicesRef.current.has(voiceKey)) {
       if (audioEngine.audioContext?.state === 'running') {
         pendingLiveKeysRef.current.delete(voiceKey);
@@ -711,13 +758,6 @@ export function useScorePlayback({
           triggerVoice(pendingEntry.released);
         });
       }
-    }
-
-    if (keyK) {
-      onKeyVisualAttack(keyK, {
-        source: meta?.source ?? 'manual',
-        ...meta,
-      });
     }
   }, [onKeyVisualAttack, resolveLiveTone]);
 

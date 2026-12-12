@@ -14,9 +14,9 @@ export const BAND_FIXED_SLOT_COUNT = 5;
 export const BAND_SLOT_FAMILIES = ['melody', 'chords', 'bass', 'drums', 'melody'];
 
 export const SOLO_PITCH_MODES = [
-  { id: 'natural', label: '21鍵自然音 (預設)', description: '僅保留 C3–B5 白鍵自然音，過濾黑鍵升降音' },
-  { id: 'snap', label: '21鍵半音吸附', description: '將黑鍵升降音自動吸附至鄰近琴鍵，保留完整旋律線' },
-  { id: 'chromatic', label: '全音域原音高', description: '完整保留原始 MIDI 半音與八度音域，不折疊音高' },
+  { id: 'chromatic', label: '全音域原音高 (預設)', description: '完整保留原始 MIDI / TXT 所有八度、升降記號與和弦，21 鍵僅做視覺對應亮燈' },
+  { id: 'natural', label: '21鍵自然音折疊', description: '折疊至 C3–B5 白鍵自然音，過濾黑鍵升降音' },
+  { id: 'snap', label: '21鍵半音吸附', description: '折疊至 21 鍵並將黑鍵升降音自動吸附至鄰近琴鍵' },
 ];
 
 export const BAND_PRESETS = [
@@ -26,10 +26,10 @@ export const BAND_PRESETS = [
     bandCount: BAND_FIXED_SLOT_COUNT,
     bandSlots: {
       'slot-1': { active: true, family: 'melody', tone: 'piano', volume: 1, solo: false },
-      'slot-2': { active: true, family: 'chords', tone: 'electric-guitar-clean', volume: 0.85, solo: false },
+      'slot-2': { active: true, family: 'chords', tone: 'acoustic-guitar', volume: 0.85, solo: false },
       'slot-3': { active: true, family: 'bass', tone: 'bass', volume: 0.9, solo: false },
-      'slot-4': { active: true, family: 'drums', tone: 'drums', volume: 0.85, solo: false },
-      'slot-5': { active: true, family: 'melody', tone: 'violin', volume: 0.7, solo: false },
+      'slot-4': { active: true, family: 'drums', tone: 'drums', volume: 0.88, solo: false },
+      'slot-5': { active: true, family: 'melody', tone: 'violin', volume: 0.72, solo: false },
     },
   },
   {
@@ -37,22 +37,22 @@ export const BAND_PRESETS = [
     label: '搖滾雙吉他五件套',
     bandCount: BAND_FIXED_SLOT_COUNT,
     bandSlots: {
-      'slot-1': { active: true, family: 'melody', tone: 'retro-saw-synth', volume: 0.9, solo: false },
+      'slot-1': { active: true, family: 'melody', tone: 'retro-saw-synth', volume: 0.88, solo: false },
       'slot-2': { active: true, family: 'chords', tone: 'electric-guitar', volume: 0.85, solo: false },
       'slot-3': { active: true, family: 'bass', tone: 'bass', volume: 0.95, solo: false },
-      'slot-4': { active: true, family: 'drums', tone: 'drums', volume: 0.9, solo: false },
-      'slot-5': { active: true, family: 'melody', tone: 'electric-guitar-clean', volume: 0.75, solo: false },
+      'slot-4': { active: true, family: 'drums', tone: 'drums', volume: 0.92, solo: false },
+      'slot-5': { active: true, family: 'melody', tone: 'electric-guitar', volume: 0.72, solo: false },
     },
   },
   {
     id: 'acoustic-5',
-    label: '空靈木質五重奏',
+    label: '空靈室內五重奏',
     bandCount: BAND_FIXED_SLOT_COUNT,
     bandSlots: {
       'slot-1': { active: true, family: 'melody', tone: 'concert-flute', volume: 0.9, solo: false },
-      'slot-2': { active: true, family: 'chords', tone: 'orchestral-harp', volume: 0.85, solo: false },
-      'slot-3': { active: true, family: 'bass', tone: 'electric-guitar-clean', volume: 0.85, solo: false },
-      'slot-4': { active: true, family: 'drums', tone: 'tongue-drum', volume: 0.8, solo: false },
+      'slot-2': { active: true, family: 'chords', tone: 'orchestral-harp', volume: 0.88, solo: false },
+      'slot-3': { active: true, family: 'bass', tone: 'cello', volume: 0.88, solo: false },
+      'slot-4': { active: true, family: 'drums', tone: 'tongue-drum', volume: 0.82, solo: false },
       'slot-5': { active: true, family: 'melody', tone: 'glockenspiel', volume: 0.72, solo: false },
     },
   },
@@ -150,7 +150,7 @@ export function applyPlaybackMode(normalized, mode = 'solo', selectedTone = 'pia
   let events = base.events ?? [];
 
   if (safeMode === 'solo') {
-    const soloPitchMode = instrumentConfig?.soloPitchMode || 'natural';
+    const soloPitchMode = instrumentConfig?.soloPitchMode || 'chromatic';
     events = events.flatMap((event) => {
       if (isPercussionEvent(event)) return [];
       if (event.midi === null || event.midi === undefined || !Number.isFinite(Number(event.midi))) {
@@ -169,7 +169,6 @@ export function applyPlaybackMode(normalized, mode = 'solo', selectedTone = 'pia
           k: visualNoteName ? (LYRE_KEYS[visualNoteName] ?? event.k) : event.k,
           frequency: 440 * (2 ** ((rawMidi - 69) / 12)),
           midiSampleSet: null,
-          simultaneousNotes: 1,
         }];
       }
 
@@ -192,14 +191,17 @@ export function applyPlaybackMode(normalized, mode = 'solo', selectedTone = 'pia
         simultaneousNotes: 1,
       }];
     });
+    if (soloPitchMode === 'chromatic') {
+      events = countSimultaneous(events);
+    }
     return { ...base, events, playback: { ...base.playback, tone: selectedTone, midiOriginalSampleSets: [] } };
   }
 
   if (safeMode === 'band') {
     const sampleSets = {
-      melody: 'gm:acoustic_grand_piano',
-      chords: 'gm:electric_guitar_clean',
-      bass: 'gm:electric_bass_pick',
+      melody: 'piano',
+      chords: 'guitar-acoustic',
+      bass: 'gm:electric_bass_finger',
       drums: 'pearl-acoustic-drums',
     };
     const bandCount = Math.max(1, Math.min(16, Number(instrumentConfig.bandCount) || BAND_FIXED_SLOT_COUNT));

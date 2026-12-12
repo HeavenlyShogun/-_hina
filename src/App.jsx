@@ -2,20 +2,30 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, CheckCircle } from 'lucide-react';
 import ActiveScoreBar from './components/ActiveScoreBar';
 import AppHeader from './components/AppHeader';
+import CosmicDiscCard from './components/CosmicDiscCard';
+import GalaxyBackground from './components/GalaxyBackground';
 import ImportExportHub from './components/ImportExportHub';
 import ScoreLibrary from './components/ScoreLibrary';
+import UserManualDrawer from './components/UserManualDrawer';
 import PianoRoom from './pages/PianoRoom';
 import galaxyBackgroundUrl from './assets/galaxy-background.jpg';
 import { AudioConfigProvider, useAudioConfig } from './contexts/AudioConfigContext';
 import { PlaybackProvider } from './contexts/PlaybackContext';
+import { getInstrumentDefinition } from './constants/instruments';
 import { useCloudScores } from './hooks/useCloudScores';
 import useKeyboardMatcher from './hooks/useKeyboardMatcher';
 import useMidiInput from './hooks/useMidiInput';
+import { usePerformanceRecorder } from './hooks/usePerformanceRecorder';
 import useScoreLibraryList from './hooks/useScoreLibraryList';
 import { usePlaylistQueue } from './hooks/usePlaylistQueue';
 import { useScorePlayback } from './hooks/useScorePlayback';
 import { useScoreState } from './hooks/useScoreState';
 import { APP_NAME } from './config/branding';
+import {
+  clearActiveKeysDOM,
+  createRippleDOM,
+  toggleKeyDOM,
+} from './utils/domEffects';
 import {
   applyScoreSettingsToJsonContent,
   createScoreDocument,
@@ -27,6 +37,51 @@ import { scoreJsonToMidiBytes } from './utils/scoreToMidi';
 import { downloadEsp32SongTxt } from './utils/esp32SongExporter';
 import { BAND_FIXED_SLOT_COUNT } from './utils/scoreModeFilter';
 import playbackController from './services/playbackController';
+
+function quantizeScorePayload(payload, gridSize) {
+  const numericGrid = Number(gridSize);
+  if (!payload || typeof payload !== 'object' || !Number.isFinite(numericGrid) || numericGrid <= 0) {
+    return payload;
+  }
+
+  const resolution = Number(payload?.transport?.resolution ?? payload?.r ?? 480) || 480;
+  const stepTicks = Math.max(1, Math.round((resolution * 4) / numericGrid));
+  const snapTick = (tick) => Math.max(0, Math.round((Number(tick) || 0) / stepTicks) * stepTicks);
+
+  // JSON v2.0 tracks[].events[]
+  if (Array.isArray(payload.tracks)) {
+    return {
+      ...payload,
+      tracks: payload.tracks.map((track) => ({
+        ...track,
+        events: Array.isArray(track?.events)
+          ? track.events.map((event) => ({
+              ...event,
+              tick: snapTick(event.tick),
+            }))
+          : track?.events,
+      })),
+    };
+  }
+
+  // Ultra-slim 3.2-ultra-slim format (notes array or [tick, ...] tuples)
+  if (Array.isArray(payload.notes)) {
+    return {
+      ...payload,
+      notes: payload.notes.map((entry) => {
+        if (Array.isArray(entry)) {
+          return [snapTick(entry[0]), ...entry.slice(1)];
+        }
+        if (entry && typeof entry === 'object') {
+          return { ...entry, tick: snapTick(entry.tick ?? entry.t) };
+        }
+        return entry;
+      }),
+    };
+  }
+
+  return payload;
+}
 
 function normalizePerformanceMode(mode) {
   if (mode === 'band' || mode === 'orchestra') return 'band';
@@ -76,6 +131,8 @@ function AppContent({
 }) {
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState('stage');
   const [uiMode, setUiMode] = useState('normal');
+  const [clearKeyboardOpen, setClearKeyboardOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
   const audioConfig = useAudioConfig();
   const [playHotkey, setPlayHotkey] = useState('Space');
   const [toast, setToast] = useState(null);
@@ -198,14 +255,22 @@ function AppContent({
   }, [flushVisualEvents]);
 
   const onKeyVisualAttack = useCallback((key, eventMeta = {}) => {
+    if (key) {
+      toggleKeyDOM(key, true);
+      createRippleDOM(key);
+    }
     queueVisualEvent({ type: 'attack', key, eventMeta });
   }, [queueVisualEvent]);
 
   const onKeyVisualRelease = useCallback((key) => {
+    if (key) {
+      toggleKeyDOM(key, false);
+    }
     queueVisualEvent({ type: 'release', key });
   }, [queueVisualEvent]);
 
   const onVisualReset = useCallback(() => {
+    clearActiveKeysDOM();
     visualEventQueueRef.current = [];
     if (visualFlushFrameRef.current) {
       window.cancelAnimationFrame(visualFlushFrameRef.current);
@@ -219,14 +284,46 @@ function AppContent({
   }, []);
 
   const handleToggleUiMode = useCallback(() => {
-    setUiMode((prev) => (prev === 'clear' ? 'normal' : 'clear'));
+    setUiMode((prev) => {
+      if (prev === 'clear') {
+        setClearKeyboardOpen(false);
+        return 'normal';
+      }
+      setClearKeyboardOpen(false);
+      return 'clear';
+    });
   }, []);
 
-  const handleShellPointerDown = useCallback((event) => {
-    if (event.target === event.currentTarget) {
-      setUiMode((prev) => (prev === 'clear' ? 'normal' : 'clear'));
-    }
+  const handleCollapseKeyboardToZen = useCallback(() => {
+    setActiveWorkspaceTab('stage');
+    setUiMode('clear');
+    setClearKeyboardOpen(false);
   }, []);
+
+  const handleToggleTransparentKeyboard = useCallback(() => {
+    setActiveWorkspaceTab('stage');
+    setUiMode('clear');
+    setClearKeyboardOpen((prev) => !prev);
+  }, []);
+
+  const handleRestoreFullUi = useCallback(() => {
+    setUiMode('normal');
+    setClearKeyboardOpen(false);
+  }, []);
+
+  const handleWorkspaceTabChange = useCallback((nextTab) => {
+    setActiveWorkspaceTab(nextTab);
+    if (uiMode === 'clear') {
+      setUiMode('normal');
+      setClearKeyboardOpen(false);
+    }
+  }, [uiMode]);
+
+  const handleShellPointerDown = useCallback((event) => {
+    if (event.target === event.currentTarget && uiMode === 'clear' && !clearKeyboardOpen) {
+      setUiMode('normal');
+    }
+  }, [clearKeyboardOpen, uiMode]);
 
   const selectableScores = libraryScores;
   const currentScoreFilename = String(scoreDocument.sourcePath ?? '').split(/[\\/]/u).pop();
@@ -375,18 +472,55 @@ function AppContent({
     stopPlayback: stopAll,
   });
 
+  const handleLoadRecordedScore = useCallback((recordedPayload) => {
+    if (!recordedPayload || typeof recordedPayload !== 'object') return;
+    const source = {
+      id: `recording-${Date.now()}`,
+      title: recordedPayload.meta?.displayTitle ?? recordedPayload.meta?.title ?? '即興錄製',
+      rawText: JSON.stringify(recordedPayload, null, 2),
+      content: recordedPayload,
+      sourceType: SCORE_SOURCE_TYPES.JSON,
+      ...recordedPayload.transport,
+      ...recordedPayload.playback,
+      tone: audioConfig.tone,
+    };
+    loadScoreSource(source);
+    void playScoreSourceAction(source);
+  }, [audioConfig.tone, loadScoreSource, playScoreSourceAction]);
+
+  const recorder = usePerformanceRecorder({
+    bpm,
+    timeSigNum,
+    timeSigDen,
+    audioConfig,
+    accidentals,
+    onLoadRecordedScore: handleLoadRecordedScore,
+    showToast,
+  });
+
+  const handleStageKeyActivate = useCallback((keyK, meta = {}) => {
+    recorder.captureNoteOn(keyK, meta);
+    handleKeyActivate(keyK, meta);
+  }, [handleKeyActivate, recorder]);
+
+  const handleStageKeyDeactivate = useCallback((keyK, meta = {}) => {
+    recorder.captureNoteOff(keyK, meta);
+    handleKeyDeactivate(keyK, meta);
+  }, [handleKeyDeactivate, recorder]);
+
   useKeyboardMatcher({
     scoreDocument,
     playbackState,
     playHotkey,
     onTogglePlay: playScoreAction,
-    onKeyActivate: handleKeyActivate,
-    onKeyDeactivate: handleKeyDeactivate,
+    onKeyActivate: handleStageKeyActivate,
+    onKeyDeactivate: handleStageKeyDeactivate,
+    enabled: !manualOpen,
   });
 
   const midiInput = useMidiInput({
-    onKeyActivate: handleKeyActivate,
-    onKeyDeactivate: handleKeyDeactivate,
+    onKeyActivate: handleStageKeyActivate,
+    onKeyDeactivate: handleStageKeyDeactivate,
     onTransportToggle: playScoreAction,
     onVolumeChange: audioConfig.setVol,
   });
@@ -394,6 +528,7 @@ function AppContent({
   const handleDownloadEsp32SongTxt = useCallback((exportOptions = {}) => {
     try {
       const polyphonic = exportOptions.polyphonic !== false;
+      const includePercussion = exportOptions.includePercussion === true;
       const snapToLyre21 = exportOptions.snapToLyre21 === true;
       const result = downloadEsp32SongTxt(playbackScore, {
         title: scoreTitle.trim() || scoreDocument.title,
@@ -404,6 +539,7 @@ function AppContent({
         globalKeyOffset: audioConfig.globalKeyOffset,
         accidentals,
         polyphonic,
+        includePercussion,
         snapToLyre21,
         filename: exportOptions.filename,
       });
@@ -1033,20 +1169,70 @@ function AppContent({
 
   playlistActionsRef.current = { playlist, playLibraryNext };
 
-  const handleLoadLocalConvertedScore = useCallback((payload) => {
+  const handleLoadLocalConvertedScore = useCallback((payload, options = {}) => {
     if (!payload || typeof payload !== 'object') return;
+    const processedPayload = options?.gridSize
+      ? quantizeScorePayload(payload, options.gridSize)
+      : payload;
     loadScoreSource({
-      id: payload?.meta?.id ?? payload?.id,
-      title: payload?.meta?.title ?? 'Converted score',
-      rawText: JSON.stringify(payload, null, 2),
-      content: payload,
+      id: processedPayload?.meta?.id ?? processedPayload?.id,
+      title: processedPayload?.meta?.title ?? 'Converted score',
+      rawText: JSON.stringify(processedPayload, null, 2),
+      content: processedPayload,
       sourceType: SCORE_SOURCE_TYPES.JSON,
-      ...payload?.transport,
-      ...payload?.playback,
+      ...processedPayload?.transport,
+      ...processedPayload?.playback,
       tone: audioConfig.tone,
     });
     stopAll();
   }, [audioConfig.tone, loadScoreSource, stopAll]);
+
+  const activeToneLabel = useMemo(() => {
+    if (performanceMode === 'band') return '樂團 5 槽位';
+    const tones = Array.isArray(audioConfig.tone) ? audioConfig.tone : [audioConfig.tone || 'piano'];
+    const names = tones.map((id) => {
+      const def = getInstrumentDefinition(id);
+      if (!def?.label) return id;
+      const parts = def.label.split('/');
+      return (parts[1] || parts[0]).trim();
+    });
+    return names.length > 2 ? `${names.slice(0, 2).join(' + ')} 等 ${names.length} 音色` : names.join(' + ');
+  }, [audioConfig.tone, performanceMode]);
+
+  const handleExtractCardAndPlay = useCallback(() => {
+    if (isPaused) {
+      resumeScoreAction();
+    } else if (!isPlaying) {
+      void playScoreAction();
+    }
+  }, [isPaused, isPlaying, playScoreAction, resumeScoreAction]);
+
+  const songCardProps = useMemo(() => ({
+    title: scoreTitle || scoreDocument.title || '未命名曲目',
+    bpm,
+    timeSigNum,
+    timeSigDen,
+    performanceMode,
+    toneLabel: activeToneLabel,
+    isPlaying,
+    isPaused,
+    onTogglePlayPause: togglePlaylistPlayback,
+    onExtractPlay: handleExtractCardAndPlay,
+    onDockStop: stopAll,
+  }), [
+    activeToneLabel,
+    bpm,
+    handleExtractCardAndPlay,
+    isPaused,
+    isPlaying,
+    performanceMode,
+    scoreDocument.title,
+    scoreTitle,
+    stopAll,
+    timeSigDen,
+    timeSigNum,
+    togglePlaylistPlayback,
+  ]);
 
   const editorScore = useMemo(() => {
     if (scoreDocument.sourceType === SCORE_SOURCE_TYPES.JSON) {
@@ -1130,6 +1316,21 @@ function AppContent({
             backgroundSize: 'cover',
           }}
         />
+        <GalaxyBackground collapsed={uiMode === 'clear'} />
+        <CosmicDiscCard
+          title={songCardProps.title}
+          bpm={songCardProps.bpm}
+          timeSigNum={songCardProps.timeSigNum}
+          timeSigDen={songCardProps.timeSigDen}
+          performanceMode={songCardProps.performanceMode}
+          toneLabel={songCardProps.toneLabel}
+          isPlaying={isPlaying}
+          isPaused={isPaused}
+          uiMode={uiMode}
+          activeWorkspaceTab={activeWorkspaceTab}
+          onExtractAndPlay={handleExtractCardAndPlay}
+          onPanelPointerDown={handlePanelPointerDown}
+        />
 
         {toast ? (
           <div
@@ -1147,28 +1348,40 @@ function AppContent({
 
         <AppHeader
           activeTab={activeWorkspaceTab}
-          onTabChange={setActiveWorkspaceTab}
+          onTabChange={handleWorkspaceTabChange}
           user={user}
           isAuthenticating={isAuthenticating}
           onSignInGoogle={handleSignInGoogle}
           onSignOut={handleSignOutCloud}
           uiMode={uiMode}
           onToggleUiMode={handleToggleUiMode}
+          isTransparentKeyboardOpen={clearKeyboardOpen}
+          onToggleTransparentKeyboard={handleToggleTransparentKeyboard}
+          isManualOpen={manualOpen}
+          onToggleManual={() => setManualOpen((prev) => !prev)}
         />
 
-        <ActiveScoreBar
-          playHotkey={playHotkey}
-          setPlayHotkey={setPlayHotkey}
-          featuredScores={selectableScores}
-          scoreGroups={selectableScoreGroups}
-          isScoreLibraryLoading={isScoreLibraryLoading}
-          scoreLibraryError={scoreLibraryError}
-          onPlayFeaturedScore={handlePlayFeaturedScore}
-          scoreTitle={scoreTitle}
-          isBusy={isUiBusy}
-          busyMessage={uiBusyMessage}
-          onPanelPointerDown={handlePanelPointerDown}
+        <UserManualDrawer
+          isOpen={manualOpen}
+          onClose={() => setManualOpen(false)}
+          onNavigateTab={handleWorkspaceTabChange}
         />
+
+        {uiMode !== 'clear' ? (
+          <ActiveScoreBar
+            playHotkey={playHotkey}
+            setPlayHotkey={setPlayHotkey}
+            featuredScores={selectableScores}
+            scoreGroups={selectableScoreGroups}
+            isScoreLibraryLoading={isScoreLibraryLoading}
+            scoreLibraryError={scoreLibraryError}
+            onPlayFeaturedScore={handlePlayFeaturedScore}
+            scoreTitle={scoreTitle}
+            isBusy={isUiBusy}
+            busyMessage={uiBusyMessage}
+            onPanelPointerDown={handlePanelPointerDown}
+          />
+        ) : null}
 
         <main className="universe-main flex w-full flex-1 flex-col items-center">
           {activeWorkspaceTab === 'stage' ? (
@@ -1176,8 +1389,8 @@ function AppContent({
               featuredScores={selectableScores}
               activeKeys={activeKeys}
               accidentals={accidentals}
-              onKeyActivate={handleKeyActivate}
-              onKeyDeactivate={handleKeyDeactivate}
+              onKeyActivate={handleStageKeyActivate}
+              onKeyDeactivate={handleStageKeyDeactivate}
               onToggleSharp={handleToggleSharp}
               progressBarRef={progressBarRef}
               scoreTitle={scoreTitle}
@@ -1194,6 +1407,12 @@ function AppContent({
               queue={selectableScores}
               currentQueueIndex={currentQueueIndex}
               onSelectQueueItem={handleSelectQueueItem}
+              keyboardCollapsed={false}
+              clearKeyboardOpen={clearKeyboardOpen}
+              onToggleKeyboardCollapsed={handleCollapseKeyboardToZen}
+              onRestoreFullUi={handleRestoreFullUi}
+              recorder={recorder}
+              songCard={songCardProps}
               playlist={{
                 queue: playlist.queue,
                 currentIndex: playlist.currentIndex,
@@ -1293,9 +1512,11 @@ function AppContent({
           ) : null}
         </main>
 
-        <footer className="universe-footer z-20 mt-14 font-sans text-[11px] tracking-[0.26em] text-slate-500">
-          {APP_NAME}
-        </footer>
+        {uiMode !== 'clear' ? (
+          <footer className="universe-footer z-20 mt-14 font-sans text-[11px] tracking-[0.26em] text-slate-500">
+            {APP_NAME}
+          </footer>
+        ) : null}
 
         <style>{`
           input[type=range] { -webkit-appearance: none; background: rgba(148,163,184,0.22); height: 3px; border-radius: 999px; }

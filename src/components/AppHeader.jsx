@@ -1,5 +1,5 @@
 import React, { memo, useCallback } from 'react';
-import { ArrowLeftRight, Cloud, Eye, EyeOff, LogIn, LogOut, Music2, Piano } from 'lucide-react';
+import { ArrowLeftRight, BookOpen, Cloud, Eye, EyeOff, Keyboard, LogIn, LogOut, Music2, Piano } from 'lucide-react';
 import { APP_NAME } from '../config/branding';
 
 export const WORKSPACE_TABS = [
@@ -17,6 +17,10 @@ const AppHeader = memo(({
   onSignOut,
   uiMode = 'normal',
   onToggleUiMode,
+  isTransparentKeyboardOpen = false,
+  onToggleTransparentKeyboard,
+  isManualOpen = false,
+  onToggleManual,
 }) => {
   const isSignedInGoogle = Boolean(user && !user.isAnonymous);
 
@@ -82,12 +86,28 @@ const AppHeader = memo(({
         </nav>
 
         <div className="order-2 flex shrink-0 items-center gap-2 sm:order-3">
+          {uiMode === 'clear' && onToggleTransparentKeyboard ? (
+            <button
+              type="button"
+              onClick={onToggleTransparentKeyboard}
+              aria-pressed={isTransparentKeyboardOpen}
+              title={isTransparentKeyboardOpen ? '收合透明琴鍵（純欣賞星空背景）' : '展開高透明琴鍵以邊彈邊欣賞背景音符律動'}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 font-sans text-xs font-semibold transition-colors ${
+                isTransparentKeyboardOpen
+                  ? 'border-cyan-300/65 bg-cyan-500/25 text-cyan-50 shadow-[0_0_14px_rgba(56,189,248,0.22)]'
+                  : 'border-sky-400/40 bg-sky-500/15 text-sky-100 hover:border-cyan-300/60 hover:bg-sky-500/25'
+              }`}
+            >
+              <Keyboard size={13} className="shrink-0" />
+              <span>{isTransparentKeyboardOpen ? '收合透明琴鍵' : '展開透明琴鍵'}</span>
+            </button>
+          ) : null}
           {onToggleUiMode ? (
             <button
               type="button"
               onClick={onToggleUiMode}
-              aria-label={uiMode === 'clear' ? '恢復介面顯示' : '背景欣賞模式（淡化面板）'}
-              title={uiMode === 'clear' ? '恢復介面顯示' : '背景欣賞模式（淡化面板）'}
+              aria-label={uiMode === 'clear' ? '恢復完整介面顯示' : '隱藏介面（僅保留頂部導覽列）'}
+              title={uiMode === 'clear' ? '恢復完整介面顯示' : '隱藏介面（僅保留頂部導覽列）'}
               className={`inline-flex items-center justify-center rounded-lg border p-1.5 transition-colors ${
                 uiMode === 'clear'
                   ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
@@ -95,6 +115,23 @@ const AppHeader = memo(({
               }`}
             >
               {uiMode === 'clear' ? <EyeOff size={14} /> : <Eye size={14} />}
+            </button>
+          ) : null}
+          {onToggleManual ? (
+            <button
+              type="button"
+              onClick={onToggleManual}
+              aria-expanded={isManualOpen}
+              aria-controls="universe-manual-drawer"
+              title={isManualOpen ? '關閉網站操作說明書' : '開啟網站操作說明書'}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 font-sans text-xs font-semibold transition-colors ${
+                isManualOpen
+                  ? 'border-cyan-300/60 bg-cyan-500/20 text-cyan-100'
+                  : 'border-slate-700/80 bg-slate-900/70 text-slate-200 hover:border-cyan-300/45 hover:text-white'
+              }`}
+            >
+              <BookOpen size={13} className="shrink-0" />
+              <span className="hidden sm:inline">操作說明</span>
             </button>
           ) : null}
           {isSignedInGoogle ? (

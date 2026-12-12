@@ -22,18 +22,22 @@ import { buildEsp32SongFilename, downloadEsp32SongTxt } from '../utils/esp32Song
 import { parseMidiToSlim } from '../utils/midiToSlim';
 import { convertMusicXmlToSlim, mergeSlimScores } from '../utils/musicXmlToSlim';
 import { naturalCompareByName, readMusicXmlFile } from '../utils/musicXmlArchive';
+import { convertTxtScoreToSlim } from '../utils/score';
 import { scoreJsonToMidiBytes } from '../utils/scoreToMidi';
+import { validateScoreInput } from '../utils/scoreValidator';
 
 const LARGE_FILE_WARNING_BYTES = 5 * 1024 * 1024;
 const SUPPORTED_ACCEPT = [
   '.mid',
   '.midi',
   '.json',
+  '.txt',
   '.musicxml',
   '.xml',
   '.mxl',
   'audio/midi',
   'application/json',
+  'text/plain',
   'application/vnd.recordare.musicxml',
   'application/vnd.recordare.musicxml+xml',
 ].join(',');
@@ -62,6 +66,10 @@ function isJsonFile(file) {
 function isMusicXmlFile(file) {
   const ext = getFileExtension(file);
   return ext === '.musicxml' || ext === '.xml' || ext === '.mxl';
+}
+
+function isTxtFile(file) {
+  return getFileExtension(file) === '.txt';
 }
 
 function getFileTitle(filename) {
@@ -155,6 +163,7 @@ const ImportExportHub = memo(({
   const [isBatchUploading, setIsBatchUploading] = useState(false);
   const [isBatchExporting, setIsBatchExporting] = useState(false);
   const [esp32Polyphonic, setEsp32Polyphonic] = useState(true);
+  const [esp32IncludePercussion, setEsp32IncludePercussion] = useState(false);
   const [mergeMusicXmlBatch, setMergeMusicXmlBatch] = useState(false);
   const [gridSize, setGridSize] = useState(null);
   const [batchProgress, setBatchProgress] = useState(null);
@@ -279,6 +288,10 @@ const ImportExportHub = memo(({
         displayTitle: payload?.meta?.displayTitle || title,
       },
     };
+    const validation = validateScoreInput(enrichedPayload, { sourceName: file.name });
+    if (!validation.valid) {
+      throw new Error(`${file.name} 譜面驗證未通過：${validation.errors[0] || '格式異常'}`);
+    }
     if (shouldLoadNow) {
       onLoadLocalScore?.(enrichedPayload, gridSize ? { gridSize } : undefined);
     }
@@ -291,8 +304,61 @@ const ImportExportHub = memo(({
       notes: countScoreNotes(enrichedPayload),
       tracks: countScoreTracks(enrichedPayload),
       bpm: enrichedPayload?.transport?.bpm ?? bpm,
+      warnings: validation.warnings,
     };
   }, [bpm, confirmLargeFile, gridSize, onLoadLocalScore]);
+
+  const processSingleTxt = useCallback(async (file, shouldLoadNow) => {
+    if (!(await confirmLargeFile(file))) return null;
+    const raw = await file.text();
+    if (!raw.trim()) {
+      throw new Error(`${file.name} 是空的文字譜檔案。`);
+    }
+    const validation = validateScoreInput(raw, { sourceName: file.name, bpm });
+    if (!validation.valid) {
+      throw new Error(`${file.name} 無法解析：${validation.errors[0] || '未找到可播放音符'}`);
+    }
+    const payload = convertTxtScoreToSlim(raw, {
+      title: getFileTitle(file.name),
+      fileName: file.name,
+      bpm,
+      timeSigNum,
+      timeSigDen,
+      tone: audioConfig?.tone,
+      globalKeyOffset: audioConfig?.globalKeyOffset,
+      reverb: audioConfig?.reverb,
+      scaleMode: audioConfig?.scaleMode,
+      accidentals,
+    });
+    if (shouldLoadNow) {
+      onLoadLocalScore?.(payload, gridSize ? { gridSize } : undefined);
+    }
+    const title = payload?.meta?.displayTitle || payload?.meta?.title || getFileTitle(file.name);
+    const detectedFormat = payload?.meta?.originalFormat === 'esp32-txt' ? 'ESP32 TXT' : 'TXT 簡譜';
+    return {
+      id: createBatchItemId(file.name),
+      file,
+      payload,
+      sourceType: detectedFormat,
+      title,
+      notes: countScoreNotes(payload),
+      tracks: countScoreTracks(payload),
+      bpm: payload?.transport?.bpm ?? bpm,
+      warnings: validation.warnings,
+    };
+  }, [
+    accidentals,
+    audioConfig?.globalKeyOffset,
+    audioConfig?.reverb,
+    audioConfig?.scaleMode,
+    audioConfig?.tone,
+    bpm,
+    confirmLargeFile,
+    gridSize,
+    onLoadLocalScore,
+    timeSigDen,
+    timeSigNum,
+  ]);
 
   const processSingleMusicXml = useCallback(async (file, shouldLoadNow) => {
     if (!(await confirmLargeFile(file))) return null;
@@ -405,12 +471,15 @@ const ImportExportHub = memo(({
 
     const midiFiles = files.filter(isMidiFile);
     const jsonFiles = files.filter(isJsonFile);
+    const txtFiles = files.filter(isTxtFile);
     const musicXmlFiles = files.filter(isMusicXmlFile);
-    const supportedCount = midiFiles.length + jsonFiles.length + musicXmlFiles.length;
-    const unsupportedFiles = files.filter((file) => !isMidiFile(file) && !isJsonFile(file) && !isMusicXmlFile(file));
+    const supportedCount = midiFiles.length + jsonFiles.length + txtFiles.length + musicXmlFiles.length;
+    const unsupportedFiles = files.filter(
+      (file) => !isMidiFile(file) && !isJsonFile(file) && !isTxtFile(file) && !isMusicXmlFile(file),
+    );
 
     if (unsupportedFiles.length > 0) {
-      showToast?.(`已略過 ${unsupportedFiles.length} 個不支援的檔案（支援 .mid、.midi、.json、.musicxml、.mxl）`, 'error');
+      showToast?.(`已略過 ${unsupportedFiles.length} 個不支援的檔案（支援 .mid、.midi、.txt、.json、.musicxml、.mxl）`, 'error');
     }
     if (supportedCount === 0) return;
 
@@ -419,7 +488,7 @@ const ImportExportHub = memo(({
     const results = [];
     const failed = [];
     const shouldMergeMusicXml = mergeMusicXmlBatch && musicXmlFiles.length > 1;
-    const totalJobs = midiFiles.length + jsonFiles.length + (shouldMergeMusicXml ? 1 : musicXmlFiles.length);
+    const totalJobs = midiFiles.length + jsonFiles.length + txtFiles.length + (shouldMergeMusicXml ? 1 : musicXmlFiles.length);
     const loadImmediately = totalJobs === 1;
     let completed = 0;
 
@@ -453,6 +522,19 @@ const ImportExportHub = memo(({
         } catch (error) {
           console.error('JSON import failed:', file.name, error);
           failed.push({ name: file.name, reason: error?.message || 'JSON 解析失敗' });
+        }
+        completed += 1;
+        advanceProgress(file.name);
+      }
+
+      for (const file of txtFiles) {
+        advanceProgress(file.name);
+        try {
+          const res = await processSingleTxt(file, loadImmediately);
+          if (res) results.push(res);
+        } catch (error) {
+          console.error('TXT import failed:', file.name, error);
+          failed.push({ name: file.name, reason: error?.message || 'TXT 譜面解析失敗' });
         }
         completed += 1;
         advanceProgress(file.name);
@@ -513,6 +595,7 @@ const ImportExportHub = memo(({
     processSingleJson,
     processSingleMidi,
     processSingleMusicXml,
+    processSingleTxt,
     showToast,
   ]);
 
@@ -585,6 +668,7 @@ const ImportExportHub = memo(({
         globalKeyOffset: audioConfig?.globalKeyOffset ?? 0,
         accidentals,
         polyphonic: esp32Polyphonic,
+        includePercussion: esp32IncludePercussion,
         snapToLyre21: false,
         filename: buildEsp32SongFilename(title, stem),
       });
@@ -592,7 +676,7 @@ const ImportExportHub = memo(({
     }
 
     return false;
-  }, [accidentals, audioConfig?.globalKeyOffset, bpm, esp32Polyphonic, timeSigDen, timeSigNum]);
+  }, [accidentals, audioConfig?.globalKeyOffset, bpm, esp32IncludePercussion, esp32Polyphonic, timeSigDen, timeSigNum]);
 
   const handleBatchExport = useCallback(async (format) => {
     if (!selectedItems.length || isBatchExporting) return;
@@ -689,7 +773,7 @@ const ImportExportHub = memo(({
                 譜面批量匯入與轉換區
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                一次拖放或選取多份 <span className="font-semibold text-slate-200">.mid / .midi</span>、<span className="font-semibold text-slate-200">.musicxml / .mxl</span> 或 <span className="font-semibold text-slate-200">.json</span>；單檔立即載入，多檔自動批量轉換並可一鍵批量匯出。
+                一次拖放或選取多份 <span className="font-semibold text-slate-200">.mid / .midi</span>、<span className="font-semibold text-slate-200">.txt</span>（支援 ESP32 曲譜與純文字簡譜）、<span className="font-semibold text-slate-200">.musicxml / .mxl</span> 或 <span className="font-semibold text-slate-200">.json</span>；單檔立即原音高載入播放。
               </p>
             </div>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-300/30 bg-cyan-400/10 px-3 py-1 text-[11px] font-bold text-cyan-100">
@@ -719,10 +803,10 @@ const ImportExportHub = memo(({
             </div>
             <div>
               <div className="text-sm font-bold text-slate-100">
-                {isImporting ? '正在批量解析與轉換譜面...' : '拖放單份或多份 MIDI、MusicXML / MXL、JSON 到這裡'}
+                {isImporting ? '正在批量解析與轉換譜面...' : '拖放單份或多份 MIDI、TXT、MusicXML / MXL、JSON 到這裡'}
               </div>
               <div className="mt-1 text-xs text-slate-400">
-                支援一次選取多個檔案批量轉換；單檔自動載入演奏台，多檔進入下方批量佇列
+                支援全音域原音高解析與自動健康檢查；單檔自動載入演奏台，多檔進入下方批量佇列
               </div>
             </div>
             <button
@@ -1215,10 +1299,21 @@ const ImportExportHub = memo(({
                 </button>
               </div>
 
+              <label className="mb-3 flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-400/20 bg-slate-950/60 px-3 py-2 text-xs text-emerald-100/90">
+                <input
+                  type="checkbox"
+                  checked={esp32IncludePercussion}
+                  onChange={(event) => setEsp32IncludePercussion(event.target.checked)}
+                  className="h-4 w-4 rounded accent-emerald-400"
+                />
+                <span>輸出鼓組打擊脈衝（D: 指令，預設關閉以保留清晰旋律）</span>
+              </label>
+
               <button
                 type="button"
                 onClick={() => onDownloadEsp32SongTxt?.({
                   polyphonic: esp32Polyphonic,
+                  includePercussion: esp32IncludePercussion,
                   snapToLyre21: false,
                   filename: esp32FilenamePreview,
                 })}
@@ -1230,8 +1325,8 @@ const ImportExportHub = memo(({
                   </div>
                   <div className="mt-0.5 text-xs text-emerald-100/80">
                     {esp32Polyphonic
-                      ? '保留完整原 MIDI 音域 (0–127) 與最多 4 聲部和弦（NOTE1+NOTE2,DUR,GAP）'
-                      : '保留完整原 MIDI 音域 (0–127) 之單音序列（MIDI_NOTE,DUR,GAP）'}
+                      ? '完整原曲音域 (A0–C8) 與最多 6 聲部延音和弦（NOTE1+NOTE2,DUR,GAP）'
+                      : '完整原曲音域 (A0–C8) 之單音序列（MIDI_NOTE,DUR,GAP）'}
                   </div>
                 </div>
                 <Download size={18} className="shrink-0 text-emerald-200 transition-transform group-hover:translate-y-0.5" />

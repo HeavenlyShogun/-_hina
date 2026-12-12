@@ -8,8 +8,9 @@ const LYRE_NATURAL_MIDI_NOTES = Object.freeze(
   Array.from(LYRE_21_MIDI_NOTE_MAP.keys()).sort((left, right) => left - right),
 );
 
-const DEFAULT_MAX_POLYPHONY = 4;
+const DEFAULT_MAX_POLYPHONY = 6;
 const SIMULTANEOUS_WINDOW_MS = 8;
+const SUSTAIN_CARRY_MIN_REMAINING_MS = 30;
 
 function frequencyToMidi(frequency) {
   const numeric = Number(frequency);
@@ -46,6 +47,10 @@ function resolveEventMidiNote(event, { globalKeyOffset = 0, accidentals = {}, sn
 
   if (!Number.isFinite(rawMidi) || rawMidi < 0) {
     return null;
+  }
+
+  if (isPercussionEvent(event)) {
+    return Math.max(0, Math.min(127, rawMidi));
   }
 
   const accidentalShift = key && accidentals?.[key] ? 1 : 0;
@@ -94,9 +99,9 @@ function ticksToSeconds(tick, tempo) {
 }
 
 /**
- * Selects up to `maxPolyphony` distinct pitches from a simultaneous chord group.
- * Always preserves the highest note (melody) and lowest note (bass foundation),
- * filling remaining slots with representative interior chord tones.
+ * Selects up to `maxPolyphony` distinct melodic pitches from an active chord slice.
+ * Always preserves the lowest note (bass foundation) and highest note (melody),
+ * preferring freshly attacked notes over carried sustains when voices are saturated.
  */
 function selectPolyphonicVoices(notes, maxPolyphony = DEFAULT_MAX_POLYPHONY) {
   const safeLimit = Math.max(1, Math.min(8, Math.round(Number(maxPolyphony) || DEFAULT_MAX_POLYPHONY)));
@@ -104,7 +109,11 @@ function selectPolyphonicVoices(notes, maxPolyphony = DEFAULT_MAX_POLYPHONY) {
 
   for (const note of notes) {
     const existing = byMidi.get(note.midiNote);
-    if (!existing || note.durationMs > existing.durationMs) {
+    if (
+      !existing
+      || (note.isNewOnset && !existing.isNewOnset)
+      || (note.isNewOnset === existing.isNewOnset && note.remainingMs > existing.remainingMs)
+    ) {
       byMidi.set(note.midiNote, note);
     }
   }
@@ -120,14 +129,22 @@ function selectPolyphonicVoices(notes, maxPolyphony = DEFAULT_MAX_POLYPHONY) {
 
   const selected = [ascending[0], ascending[ascending.length - 1]];
   const interior = ascending.slice(1, -1);
-  const remainingSlots = safeLimit - 2;
 
-  for (let slot = 0; slot < remainingSlots; slot += 1) {
-    const ratio = (slot + 1) / (remainingSlots + 1);
-    const pickIdx = Math.min(interior.length - 1, Math.floor(ratio * interior.length));
-    const candidate = interior[pickIdx];
-    if (candidate && !selected.some((item) => item.midiNote === candidate.midiNote)) {
-      selected.push(candidate);
+  // Prefer newly attacked interior voices first, then evenly spaced sustained interior harmonies
+  const freshInterior = interior.filter((item) => item.isNewOnset);
+  const sustainedInterior = interior.filter((item) => !item.isNewOnset);
+  const orderedPools = [freshInterior, sustainedInterior];
+
+  for (const pool of orderedPools) {
+    if (selected.length >= safeLimit || pool.length === 0) continue;
+    const slotsToFill = Math.min(pool.length, safeLimit - selected.length);
+    for (let slot = 0; slot < slotsToFill; slot += 1) {
+      const ratio = (slot + 1) / (slotsToFill + 1);
+      const pickIdx = Math.min(pool.length - 1, Math.floor(ratio * pool.length));
+      const candidate = pool[pickIdx];
+      if (candidate && !selected.some((item) => item.midiNote === candidate.midiNote)) {
+        selected.push(candidate);
+      }
     }
   }
 
@@ -159,12 +176,13 @@ export function buildEsp32SongFilename(title, fallback = 'song') {
 }
 
 /**
- * Converts a score into the ESP32 Hina Lyre SD card `.txt` format.
+ * Converts a score into the ESP32 Hina Lyre SD card `.txt` format (v4.3).
  *
  * Defaults to full original MIDI range (0-127, exact semitones, `snapToLyre21: false`)
- * and polyphonic chord output (`polyphonic: true`, up to 4 voices):
+ * and sustain-carrying polyphonic chord output (`polyphonic: true`, up to 6 voices):
  * - Single note: `MIDI_NOTE,DURATION_MS,GAP_MS`
  * - Multi-note chord: `NOTE1+NOTE2+NOTE3,DURATION_MS,GAP_MS`
+ * - Optional percussion (when `includePercussion: true`): `D:36,DUR,GAP` or `48+60+D:36,DUR,GAP`
  * - Rest: `0,DURATION_MS,0`
  *
  * Set `{ polyphonic: false }` for legacy single-note ESP32 firmware compatibility.
@@ -184,6 +202,8 @@ export function exportScoreToEsp32SongTxt(score, options = {}) {
   const baseNormalized = normalizeScoreSource(score, normalizeOptions);
   const snapToLyre21 = options.snapToLyre21 === true;
   const polyphonic = options.polyphonic !== false;
+  const includePercussion = options.includePercussion === true;
+  const carrySustain = polyphonic && options.carrySustain !== false;
   const maxPolyphony = Math.max(1, Math.min(8, Math.round(Number(options.maxPolyphony) || DEFAULT_MAX_POLYPHONY)));
   const chordStrategy = options.chordStrategy || 'highest';
 
@@ -208,7 +228,7 @@ export function exportScoreToEsp32SongTxt(score, options = {}) {
     .filter((event) => (
       !event?.isRest
       && (
-        options.includePercussion === true
+        includePercussion
         || !isPercussionEvent(event)
       )
       && (event?.channelGain === undefined || Number(event.channelGain) > 0)
@@ -224,6 +244,7 @@ export function exportScoreToEsp32SongTxt(score, options = {}) {
         0.03,
         Number(event.durationSec ?? event.playDurationSec) || (endSec - startSec),
       );
+      const isPercussion = isPercussionEvent(event);
       const midiNote = resolveEventMidiNote(event, {
         globalKeyOffset: options.globalKeyOffset ?? normalized.playback?.globalKeyOffset ?? 0,
         accidentals: options.accidentals ?? normalized.playback?.accidentals ?? {},
@@ -234,17 +255,22 @@ export function exportScoreToEsp32SongTxt(score, options = {}) {
         return null;
       }
 
+      const startMs = Math.max(0, Math.round(startSec * 1000));
+      const durationMs = Math.max(25, Math.round(durationSec * 1000));
       return {
         startTick,
-        startMs: Math.max(0, Math.round(startSec * 1000)),
-        durationMs: Math.max(25, Math.round(durationSec * 1000)),
+        startMs,
+        durationMs,
+        endMs: startMs + durationMs,
         midiNote,
+        isPercussion,
       };
     })
     .filter(Boolean)
     .sort((left, right) => (
       left.startMs - right.startMs
       || left.startTick - right.startTick
+      || Number(left.isPercussion) - Number(right.isPercussion)
       || right.midiNote - left.midiNote
     ));
 
@@ -252,7 +278,7 @@ export function exportScoreToEsp32SongTxt(score, options = {}) {
     throw new Error('目前譜面沒有可匯出的有效音符。');
   }
 
-  // Group simultaneous notes (within 8ms window) into chord/monophonic events
+  // Group simultaneous notes (within 8ms window) into onset groups
   const groupedEvents = [];
   for (const note of rawNotes) {
     const previousGroup = groupedEvents[groupedEvents.length - 1];
@@ -275,24 +301,72 @@ export function exportScoreToEsp32SongTxt(score, options = {}) {
     });
   }
 
+  let sustainingMelodic = [];
+
   for (let index = 0; index < groupedEvents.length; index += 1) {
     const group = groupedEvents[index];
     const nextGroup = groupedEvents[index + 1] ?? null;
 
-    let selectedNotes;
-    if (polyphonic) {
-      selectedNotes = selectPolyphonicVoices(group.notes, maxPolyphony);
-    } else {
-      const sortedCandidates = [...group.notes].sort((a, b) => (
-        chordStrategy === 'lowest' ? a.midiNote - b.midiNote : b.midiNote - a.midiNote
-      ));
-      selectedNotes = [sortedCandidates[0]];
+    const freshMelodic = group.notes
+      .filter((item) => !item.isPercussion)
+      .map((item) => ({
+        ...item,
+        remainingMs: item.durationMs,
+        isNewOnset: true,
+      }));
+    const freshDrums = includePercussion
+      ? [...new Set(group.notes.filter((item) => item.isPercussion).map((item) => item.midiNote))]
+        .slice(0, 2)
+      : [];
+
+    // Carry forward melodic notes whose endMs still extends meaningfully into this slice
+    const carriedMelodic = carrySustain
+      ? sustainingMelodic
+        .filter((item) => item.endMs > group.startMs + SUSTAIN_CARRY_MIN_REMAINING_MS)
+        .map((item) => ({
+          ...item,
+          remainingMs: Math.max(25, item.endMs - group.startMs),
+          isNewOnset: false,
+        }))
+      : [];
+
+    const activeMelodicPool = [...freshMelodic, ...carriedMelodic];
+
+    let selectedMelodic = [];
+    if (activeMelodicPool.length > 0) {
+      if (polyphonic) {
+        selectedMelodic = selectPolyphonicVoices(activeMelodicPool, maxPolyphony);
+      } else {
+        const sortedCandidates = [...freshMelodic].sort((a, b) => (
+          chordStrategy === 'lowest' ? a.midiNote - b.midiNote : b.midiNote - a.midiNote
+        ));
+        selectedMelodic = sortedCandidates.length ? [sortedCandidates[0]] : [];
+      }
     }
 
-    const baseDurationMs = selectedNotes.reduce(
-      (maxDur, item) => Math.max(maxDur, item.durationMs),
-      selectedNotes[0].durationMs,
-    );
+    // Update sustaining pool for the next slice
+    if (carrySustain) {
+      const nextSustaining = new Map();
+      for (const note of [...carriedMelodic, ...freshMelodic]) {
+        const prev = nextSustaining.get(note.midiNote);
+        if (!prev || note.endMs > prev.endMs) {
+          nextSustaining.set(note.midiNote, note);
+        }
+      }
+      sustainingMelodic = Array.from(nextSustaining.values());
+    }
+
+    const tokenParts = selectedMelodic.map((item) => String(item.midiNote));
+    for (const drumMidi of freshDrums) {
+      tokenParts.push(`D:${drumMidi}`);
+    }
+    if (tokenParts.length === 0) {
+      continue;
+    }
+
+    const baseDurationMs = selectedMelodic.length > 0
+      ? selectedMelodic.reduce((maxDur, item) => Math.max(maxDur, item.remainingMs), selectedMelodic[0].remainingMs)
+      : 80;
     const availableWindowMs = nextGroup
       ? Math.max(25, nextGroup.startMs - group.startMs)
       : baseDurationMs;
@@ -305,7 +379,7 @@ export function exportScoreToEsp32SongTxt(score, options = {}) {
       : 120;
 
     outputSeq.push({
-      noteSpec: selectedNotes.map((item) => item.midiNote).join('+'),
+      noteSpec: tokenParts.join('+'),
       durationMs: Math.round(durationMs),
       gapMs: Math.round(gapMs),
     });
@@ -315,14 +389,14 @@ export function exportScoreToEsp32SongTxt(score, options = {}) {
     .replace(/[\r\n]+/gu, ' ')
     .trim();
   const modeSummary = polyphonic
-    ? `Full MIDI Range (0-127) · Polyphonic up to ${maxPolyphony} voices`
+    ? `Full MIDI Range (0-127) · Polyphonic up to ${maxPolyphony} voices${includePercussion ? ' + Percussion' : ''}`
     : (snapToLyre21 ? 'Lyre 21-Key Snapped · Monophonic' : 'Full MIDI Range (0-127) · Monophonic');
   const formatSpec = polyphonic
-    ? 'MIDI_NOTE[+MIDI_NOTE...],DURATION_MS,GAP_MS'
+    ? (includePercussion ? 'MIDI_NOTE[+MIDI_NOTE|+D:DRUM],DURATION_MS,GAP_MS' : 'MIDI_NOTE[+MIDI_NOTE...],DURATION_MS,GAP_MS')
     : 'MIDI_NOTE,DURATION_MS,GAP_MS';
 
   const headerLines = [
-    `# Hina Lyre ESP32 SD Card Song (${polyphonic ? 'v4.2 Polyphonic' : 'Monophonic Compat'})`,
+    `# Hina Lyre ESP32 SD Card Song (${polyphonic ? 'v4.3 Polyphonic' : 'Monophonic Compat'})`,
     `# Title: ${title}`,
     `# Mode: ${modeSummary}`,
     `# Format: ${formatSpec}`,

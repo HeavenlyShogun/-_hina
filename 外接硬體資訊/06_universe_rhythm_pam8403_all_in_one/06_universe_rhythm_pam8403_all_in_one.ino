@@ -1,8 +1,8 @@
 /**
  * ============================================================================
- * 檔案名稱: 06_universe_rhythm_pam8403_all_in_one.ino (v4.2 完整音域和弦三鍵脫機版)
+ * 檔案名稱: 06_universe_rhythm_pam8403_all_in_one.ino (v4.3 6聲部全音域和弦三鍵脫機版)
  * 專案主軸: MIDI -> 網頁「匯入匯出」分頁匯出 .txt -> MicroSD -> ESP32 DAC + PAM8403
- *           完整復刻原 MIDI 音域 (0~127 精準半音)、支援最多 4 聲部多音和弦與單音相容格式
+ *           完整復刻原 MIDI 音域 (0~127 精準半音)、支援最多 6 聲部延音和弦、選配打擊脈衝 (D:) 與單音相容格式
  *           支援「三顆實體按鈕脫機操作」與「序列埠指令雙軌控制」
  *
  * 硬體腳位總表:
@@ -53,8 +53,8 @@
 #define BTN_NEXT_PIN    4
 #define BTN_DEBOUNCE_MS 50
 
-// 合成引擎參數（22.05 kHz 高速查表法，支援最多 4 聲部和弦即時混音）
-#define MAX_CHORD_VOICES 4
+// 合成引擎參數（22.05 kHz 高速查表法，v4.3 支援最多 6 聲部延音和弦＋選配打擊脈衝混音）
+#define MAX_CHORD_VOICES 6
 #define SYNTH_SAMPLE_RATE 22050.0f
 #define SYNTH_PERIOD_US   45
 
@@ -99,12 +99,13 @@ File currentSongFile;
 // 256 點高速正弦波查表（範圍 -127 ~ +127）
 int8_t sineLUT[256];
 
-// 調音與音域參數（v4.2 預設完整直通原 MIDI 音域 21~108，不強制折音）
+// 調音與音域參數（v4.3 預設完整直通原 MIDI 音域 A0~C8 / 21~108，不強制折音）
 int   dacAmplitude    = 20;     // 安全範圍 4 ~ 45（搭配 PAM8403 旋鈕調整）
 float speedScale      = 1.00f;  // 播放速度倍率 0.50x ~ 2.00x
 bool  musicBoxTimbre  = true;   // true: 柔美音樂盒衰減音色 / false: 純淨正弦波
 bool  speakerFoldMode = false;  // false: 完整復刻原 MIDI 音域 / true: 小喇叭保護折返 (48~96)
 bool  loopSingle      = false;  // false: 全部循環 / true: 單曲循環
+int   liveOctaveShift = 0;      // MODE_LIVE_KEY 八度移調 (-2 ~ +2)
 
 void initSineLUT() {
   for (int i = 0; i < 256; i++) {
@@ -194,7 +195,14 @@ bool waitSilence(uint32_t ms, bool allowInterrupt) {
   return true;
 }
 
-bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bool leftOn, bool rightOn, bool allowInterrupt) {
+bool playChordSmooth(
+    const float* freqs,
+    int voiceCount,
+    uint32_t durationMs,
+    bool leftOn,
+    bool rightOn,
+    bool allowInterrupt,
+    int drumMidi = 0) {
   int validCount = 0;
   uint32_t phases[MAX_CHORD_VOICES] = {0};
   uint32_t steps[MAX_CHORD_VOICES]  = {0};
@@ -211,7 +219,8 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
     }
   }
 
-  if (durationMs == 0 || validCount == 0) {
+  bool hasDrum = (drumMidi > 0 && drumMidi <= 127);
+  if (durationMs == 0 || (validCount == 0 && !hasDrum)) {
     return waitSilence(durationMs, allowInterrupt);
   }
 
@@ -223,9 +232,22 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
     releaseSamples = totalSamples / 3;
   }
 
-  // 多聲部動態正規化，兼顧飽滿度與 8-bit DAC 防削波
-  static const float voiceGainTable[MAX_CHORD_VOICES + 1] = {0.0f, 1.00f, 0.62f, 0.45f, 0.36f};
-  const float perVoiceScale = (voiceGainTable[validCount] * (float)dacAmplitude) / 127.0f;
+  // 6 聲部動態正規化，兼顧飽滿度與 8-bit DAC 防削波
+  static const float voiceGainTable[MAX_CHORD_VOICES + 1] = {0.0f, 1.00f, 0.62f, 0.45f, 0.36f, 0.30f, 0.26f};
+  const float perVoiceScale = (validCount > 0)
+      ? ((voiceGainTable[validCount] * (float)dacAmplitude) / 127.0f)
+      : 0.0f;
+
+  // 選配打擊脈衝（D:36 大鼓快速降頻正弦 / D:38 小鼓與 D:42 鈸類短噪音脈衝）
+  uint32_t drumSamples = 0;
+  bool isKickDrum = (drumMidi == 35 || drumMidi == 36);
+  bool isHatDrum  = (drumMidi == 42 || drumMidi == 44 || drumMidi == 46 || drumMidi >= 49);
+  uint32_t kickPhase = 0;
+  uint32_t lfsr = 0xACE1u ^ (uint32_t)(drumMidi * 131u);
+  if (hasDrum) {
+    float burstSec = isKickDrum ? 0.085f : (isHatDrum ? 0.040f : 0.070f);
+    drumSamples = min(totalSamples, (uint32_t)(burstSec * SYNTH_SAMPLE_RATE));
+  }
 
   float decayEnv = 1.0f;
   const float decayFactor = musicBoxTimbre ? 0.99991f : 1.0f;
@@ -235,7 +257,7 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
   bool interrupted = false;
 
   for (uint32_t i = 0; i < totalSamples; i++) {
-    // 每 ~3.8ms 檢查一次實體按鈕、Serial 與看門狗
+    // 每 ~2.9ms 檢查一次實體按鈕、Serial 與看門狗
     if ((i & 0x3F) == 0) {
       yield();
       if (allowInterrupt && shouldInterruptPlayback()) {
@@ -266,6 +288,24 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
     }
 
     int offset = (int)((float)mixed * perVoiceScale * env);
+
+    if (hasDrum && i < drumSamples && drumSamples > 0) {
+      float dEnv = 1.0f - ((float)i / (float)drumSamples);
+      dEnv *= dEnv;
+      int32_t dSample = 0;
+      if (isKickDrum) {
+        float kickHz = 48.0f + 92.0f * dEnv;
+        kickPhase += (uint32_t)((kickHz * 4294967296.0f) / SYNTH_SAMPLE_RATE);
+        dSample = sineLUT[(uint8_t)(kickPhase >> 24)];
+      } else {
+        uint32_t bit = ((lfsr >> 0) ^ (lfsr >> 2) ^ (lfsr >> 3) ^ (lfsr >> 5)) & 1u;
+        lfsr = (lfsr >> 1) | (bit << 15);
+        dSample = ((int32_t)(lfsr & 0xFF) - 128);
+        if (isHatDrum) dSample = (dSample * 55) / 100;
+      }
+      offset += (int)((float)dSample * ((float)dacAmplitude * 0.45f / 127.0f) * dEnv);
+    }
+
     uint8_t val = (uint8_t)constrain(DAC_MID + offset, 128 - 52, 128 + 52);
 
     dacWrite(DAC_LEFT_PIN,  leftOn  ? val : DAC_MID);
@@ -276,7 +316,7 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
   }
 
   // 若中途被按鈕或指令中斷，執行 ~10ms 平滑淡出避免喇叭爆音
-  if (interrupted && lastEnv > 0.01f) {
+  if (interrupted && lastEnv > 0.01f && validCount > 0) {
     const uint32_t fadeSamples = 220;
     for (uint32_t j = 0; j < fadeSamples; j++) {
       float env = lastEnv * (1.0f - (float)j / (float)fadeSamples);
@@ -300,7 +340,7 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
 
 bool playNoteSmooth(float freqHz, uint32_t durationMs, bool leftOn, bool rightOn, bool allowInterrupt) {
   float single[1] = { freqHz };
-  return playChordSmooth(single, 1, durationMs, leftOn, rightOn, allowInterrupt);
+  return playChordSmooth(single, 1, durationMs, leftOn, rightOn, allowInterrupt, 0);
 }
 
 // ==================== 5. OLED 顯示 ====================
@@ -347,7 +387,9 @@ void refreshStatusOLED() {
       updateOLED(header, name.c_str(), statusBar);
     }
   } else if (currentMode == MODE_LIVE_KEY) {
-    updateOLED("MODE 3: 21-KEY", "Type z-m a-j q-u", "G33 / 0 Exit");
+    char octBar[32];
+    snprintf(octBar, sizeof(octBar), "OCT:%+d (< > =) 0:Exit", liveOctaveShift);
+    updateOLED("MODE 3: 21-KEY", "Type z-m a-j q-u", octBar);
   }
 }
 
@@ -459,13 +501,19 @@ void actionPrevTrack() {
 }
 
 /**
- * 支援舊版單音格式 (60,240,10) 與 v4.2 多音和弦格式 (48+60+64+67,240,10)
+ * 支援舊版單音格式 (60,240,10)、v4.3 6 聲部和弦 (48+60+64+67+72+76,240,10) 與選配打擊脈衝 (D:36)
  */
-bool parseCsvChordLine(String line, int* midiNotesOut, int &noteCountOut, uint32_t &durOut, uint32_t &gapOut) {
+bool parseCsvChordLine(
+    String line,
+    int* midiNotesOut,
+    int &noteCountOut,
+    int &drumMidiOut,
+    uint32_t &durOut,
+    uint32_t &gapOut) {
   line.trim();
   if (line.length() == 0) return false;
   if (line.startsWith("#") || line.startsWith("//")) return false;
-  if (!isDigit(line[0])) return false;
+  if (!isDigit(line[0]) && line[0] != 'D' && line[0] != 'd') return false;
 
   int c1 = line.indexOf(',');
   if (c1 < 0) return false;
@@ -475,14 +523,22 @@ bool parseCsvChordLine(String line, int* midiNotesOut, int &noteCountOut, uint32
   noteSpec.trim();
 
   noteCountOut = 0;
+  drumMidiOut = 0;
   int startPos = 0;
-  while (startPos < (int)noteSpec.length() && noteCountOut < MAX_CHORD_VOICES) {
+  while (startPos < (int)noteSpec.length()) {
     int plusPos = noteSpec.indexOf('+', startPos);
     String token = (plusPos < 0) ? noteSpec.substring(startPos) : noteSpec.substring(startPos, plusPos);
     token.trim();
-    int midiVal = token.toInt();
-    if (midiVal > 0 && midiVal <= 127) {
-      midiNotesOut[noteCountOut++] = midiVal;
+    if (token.startsWith("D:") || token.startsWith("d:")) {
+      int dVal = token.substring(2).toInt();
+      if (dVal > 0 && dVal <= 127 && drumMidiOut == 0) {
+        drumMidiOut = dVal;
+      }
+    } else if (noteCountOut < MAX_CHORD_VOICES) {
+      int midiVal = token.toInt();
+      if (midiVal > 0 && midiVal <= 127) {
+        midiNotesOut[noteCountOut++] = midiVal;
+      }
     }
     if (plusPos < 0) break;
     startPos = plusPos + 1;
@@ -525,20 +581,21 @@ void stepTxtPlayback() {
   String line = currentSongFile.readStringUntil('\n');
   int midiNotes[MAX_CHORD_VOICES] = {0};
   int noteCount = 0;
+  int drumMidi = 0;
   uint32_t durMs = 0, gapMs = 0;
-  if (!parseCsvChordLine(line, midiNotes, noteCount, durMs, gapMs)) return;
+  if (!parseCsvChordLine(line, midiNotes, noteCount, drumMidi, durMs, gapMs)) return;
 
   uint32_t scaledDur = (uint32_t)max(20.0f, (float)durMs / speedScale);
   uint32_t scaledGap = (uint32_t)((float)gapMs / speedScale);
 
-  if (noteCount <= 0) {
+  if (noteCount <= 0 && drumMidi <= 0) {
     waitSilence(scaledDur + scaledGap, true);
   } else {
     float freqs[MAX_CHORD_VOICES] = {0};
     for (int i = 0; i < noteCount; i++) {
       freqs[i] = midiToFreq(midiNotes[i]);
     }
-    if (!playChordSmooth(freqs, noteCount, scaledDur, true, true, true)) return;
+    if (!playChordSmooth(freqs, noteCount, scaledDur, true, true, true, drumMidi)) return;
     if (scaledGap > 0) {
       waitSilence(scaledGap, true);
     }
@@ -593,16 +650,15 @@ void runGentleSpeakerTest() {
 }
 
 void printHelpMenu() {
-  Serial.println("\n========= Serial & 實體三鍵操作速查 (v4.2 完整音域和弦版) =========");
+  Serial.println("\n========= Serial & 實體三鍵操作速查 (v4.3 6聲部全音域和弦版) =========");
   Serial.println("  [實體鍵] GPIO 33 : 播放 / 暫停");
-  Serial.println("  [實體鍵] GPIO 13 : 上一首 (v4.2 新腳位)");
-  Serial.println("  [實體鍵] GPIO 4  : 下一首 (v4.2 新腳位)");
+  Serial.println("  [實體鍵] GPIO 13 : 上一首 | GPIO 4 : 下一首");
   Serial.println("  [序列埠] '0' : 靜音鎖定 | 't' : 立體聲+和弦自檢 | '2' : 播放/暫停");
   Serial.println("  [序列埠] 'n'/'b' : 下一首/上一首 | 'l' : 列出 SD 檔 | 'w' : 切音色");
   Serial.println("  [序列埠] 'f' : 切換完整原曲音域 / 小喇叭折返模式");
   Serial.println("  [序列埠] '['/']' : 調速度 | '-'/'+' : 調振幅 | 'r' : 單曲/全部循環");
-  Serial.println("  [序列埠] '3' : 21 鍵即時彈奏 ('0' 退出) | 'h' : 顯示本說明");
-  Serial.println("===================================================================\n");
+  Serial.println("  [序列埠] '3' : 21 鍵即時彈奏 ('<'/'>' 升降八度, '=' 歸零, '0' 退出)");
+  Serial.println("======================================================================\n");
 }
 
 // ==================== 8. 處理實體按鈕與序列埠指令 ====================
@@ -643,14 +699,33 @@ void handleSerialCommands() {
         refreshStatusOLED();
         return;
       }
+      if (c == '<' || c == ',') {
+        liveOctaveShift = constrain(liveOctaveShift - 1, -2, 2);
+        Serial.printf("[模式 3] 八度移調：%d\n", liveOctaveShift);
+        refreshStatusOLED();
+        continue;
+      }
+      if (c == '>' || c == '.') {
+        liveOctaveShift = constrain(liveOctaveShift + 1, -2, 2);
+        Serial.printf("[模式 3] 八度移調：%+d\n", liveOctaveShift);
+        refreshStatusOLED();
+        continue;
+      }
+      if (c == '=') {
+        liveOctaveShift = 0;
+        Serial.println("[模式 3] 八度移調已歸零 (0)");
+        refreshStatusOLED();
+        continue;
+      }
       if (c == ' ') {
         waitSilence(180, false);
         continue;
       }
       int midi = keyCharToMidi(c);
       if (midi > 0) {
-        Serial.printf("  彈奏 '%c' -> MIDI %d\n", c, midi);
-        playNoteSmooth(midiToFreq(midi), 300, true, true, false);
+        int shifted = constrain(midi + liveOctaveShift * 12, 21, 108);
+        Serial.printf("  彈奏 '%c' -> MIDI %d (OCT %+d)\n", c, shifted, liveOctaveShift);
+        playNoteSmooth(midiToFreq(shifted), 300, true, true, false);
         waitSilence(40, false);
       }
       continue;
@@ -760,14 +835,14 @@ void setup() {
   Serial.begin(115200);
   delay(400);
   Serial.println("\n=============================================================");
-  Serial.println("  Universe Rhythm — ESP32 + PAM8403 (v4.2 完整音域和弦三鍵版)");
+  Serial.println("  Universe Rhythm — ESP32 + PAM8403 (v4.3 6聲部全音域和弦三鍵版)");
   Serial.println("=============================================================");
 
   Wire.begin(OLED_SDA_PIN, OLED_SCL_PIN, 100000);
   if (display.begin(SSD1306_SWITCHCAPVCC, OLED_I2C_ADDR)) {
     oledOK = true;
     Serial.println("[OK] SSD1306 OLED (GPIO 21/32) 初始化成功");
-    updateOLED("Universe Rhythm", "v4.2 Poly FullRange", "Init MicroSD...");
+    updateOLED("Universe Rhythm", "v4.3 6-Voice Full", "Init MicroSD...");
   } else {
     oledOK = false;
     Serial.println("[提示] 未偵測到 OLED，略過顯示繼續執行");

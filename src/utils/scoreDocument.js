@@ -146,11 +146,22 @@ export function inferSourceType(source = {}) {
     return SCORE_SOURCE_TYPES.JSON;
   }
 
-  if (typeof source.rawText === 'string') {
-    try {
-      JSON.parse(source.rawText);
+  const candidateText = typeof source.rawText === 'string'
+    ? source.rawText
+    : (typeof source.content === 'string' ? source.content : null);
+
+  if (typeof candidateText === 'string') {
+    const trimmed = candidateText.replace(/^\uFEFF/u, '').trim();
+    if (!trimmed) {
       return SCORE_SOURCE_TYPES.JSON;
+    }
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object') {
+        return SCORE_SOURCE_TYPES.JSON;
+      }
     } catch {}
+    return SCORE_SOURCE_TYPES.TEXT;
   }
 
   return SCORE_SOURCE_TYPES.JSON;

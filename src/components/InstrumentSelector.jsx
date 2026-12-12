@@ -43,10 +43,10 @@ const PERFORMANCE_MODES = [
 ];
 
 const BAND_PARTS = [
-  { id: 'melody', label: 'Melody 主旋律', sampleSet: 'gm:acoustic_grand_piano', testNote: 'C4' },
-  { id: 'chords', label: 'Chords 和弦伴奏', sampleSet: 'gm:electric_guitar_clean', testNote: 'G3' },
-  { id: 'bass', label: 'Bass 低音貝斯', sampleSet: 'gm:electric_bass_pick', testNote: 'E2' },
-  { id: 'drums', label: 'Drums 爵士鼓組', sampleSet: 'pearl-acoustic-drums', testNote: 'C2' },
+  { id: 'melody', label: 'Melody 主旋律', tone: 'piano', sampleSet: 'piano', testNote: 'C4' },
+  { id: 'chords', label: 'Chords 和弦伴奏', tone: 'acoustic-guitar', sampleSet: 'guitar-acoustic', testNote: 'G3' },
+  { id: 'bass', label: 'Bass 低音貝斯', tone: 'bass', sampleSet: 'gm:electric_bass_finger', testNote: 'E2' },
+  { id: 'drums', label: 'Drums 爵士鼓組', tone: 'drums', sampleSet: 'pearl-acoustic-drums', testNote: 'C2' },
 ];
 
 const FIXED_BAND_SLOT_LABELS = ['Slot 1 · Melody', 'Slot 2 · Chords', 'Slot 3 · Bass', 'Slot 4 · Drums', 'Slot 5 · Harmony'];
@@ -69,11 +69,24 @@ const InstrumentSelector = memo(({
   const selectedTones = useMemo(() => normalizeToneList(tone), [tone]);
   const [isBlendMode, setIsBlendMode] = useState(Array.isArray(tone) && tone.length > 1);
   const [sourceCategoryFilter, setSourceCategoryFilter] = useState('all');
-  const soloPitchMode = instrumentConfig?.soloPitchMode || 'natural';
+  const soloPitchMode = instrumentConfig?.soloPitchMode || 'chromatic';
+
+  const categoryCounts = useMemo(() => {
+    const counts = { all: ALL_INSTRUMENTS.length };
+    AUDIO_SOURCE_CATEGORIES.forEach((cat) => {
+      if (cat.id === 'all') return;
+      counts[cat.id] = ALL_INSTRUMENTS.filter(
+        (inst) => inst.sourceCategory === cat.id || inst.instrumentFamily === cat.id,
+      ).length;
+    });
+    return counts;
+  }, []);
 
   const visibleInstruments = useMemo(() => {
     if (sourceCategoryFilter === 'all') return ALL_INSTRUMENTS;
-    return ALL_INSTRUMENTS.filter((inst) => inst.sourceCategory === sourceCategoryFilter);
+    return ALL_INSTRUMENTS.filter(
+      (inst) => inst.sourceCategory === sourceCategoryFilter || inst.instrumentFamily === sourceCategoryFilter,
+    );
   }, [sourceCategoryFilter]);
 
   const updateChannelConfig = useCallback((group, channelId, field, value) => {
@@ -132,15 +145,16 @@ const InstrumentSelector = memo(({
     const isSolo = Boolean(config.solo);
 
     const handleAuditionChannel = () => {
-      if (config.tone) {
-        const def = getInstrumentDefinition(config.tone);
-        handlePreviewCurrentTone(config.tone, {
-          noteName: def?.defaultTestNote,
+      const partMeta = BAND_PARTS.find((part) => part.id === activeFamily) ?? BAND_PARTS[0];
+      const auditionTone = config.tone || partMeta.tone;
+      if (auditionTone) {
+        const def = getInstrumentDefinition(auditionTone);
+        handlePreviewCurrentTone(auditionTone, {
+          noteName: def?.defaultTestNote ?? partMeta.testNote,
           outputGain: (vol ?? 0.65) * (config.volume ?? 1),
         });
         return;
       }
-      const partMeta = BAND_PARTS.find((part) => part.id === activeFamily) ?? BAND_PARTS[0];
       handlePreviewCurrentTone('midi-original', {
         sampleSet: partMeta.sampleSet,
         noteName: partMeta.testNote,
@@ -316,7 +330,7 @@ const InstrumentSelector = memo(({
 
       {activeMode === 'solo' ? (
         <div className="solo-subtoolbar">
-          <div className="source-category-tabs" role="group" aria-label="音源分類篩選">
+          <div className="source-category-tabs" role="group" aria-label="樂器家族分類篩選">
             {AUDIO_SOURCE_CATEGORIES.map((category) => (
               <button
                 key={category.id}
@@ -325,7 +339,8 @@ const InstrumentSelector = memo(({
                 disabled={disabled}
                 onClick={() => setSourceCategoryFilter(category.id)}
               >
-                {category.label}
+                <span>{category.label}</span>
+                <span className="category-count tabular-nums">{categoryCounts[category.id] ?? 0}</span>
               </button>
             ))}
           </div>
@@ -384,7 +399,7 @@ const InstrumentSelector = memo(({
 
       {activeMode === 'solo' ? (
         <div className="instrument-selector">
-          {visibleInstruments.map(({ id, label, Icon, sub, sourceLabel }) => {
+          {visibleInstruments.map(({ id, label, Icon, sub, sourceLabel, pinned }) => {
             const active = selectedTones.includes(id);
 
             return (
@@ -392,7 +407,7 @@ const InstrumentSelector = memo(({
                 key={id}
                 type="button"
                 disabled={disabled}
-                className={`instrument-btn ${active ? 'active' : ''}`}
+                className={`instrument-btn ${active ? 'active' : ''} ${pinned ? 'is-pinned' : ''}`}
                 onClick={() => handleSelectTone(id)}
                 aria-pressed={active}
                 title={sub}
@@ -505,6 +520,9 @@ const InstrumentSelector = memo(({
           background: rgba(4, 11, 29, 0.6);
         }
         .source-category-tabs button {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
           min-height: 36px;
           border: 0;
           border-radius: 8px;
@@ -513,13 +531,22 @@ const InstrumentSelector = memo(({
           color: rgba(196, 218, 245, 0.72);
           font-size: 11px;
           font-weight: 700;
+          white-space: nowrap;
           cursor: pointer;
           transition: color 160ms ease, background 160ms ease;
+        }
+        .source-category-tabs .category-count {
+          font-size: 10px;
+          font-weight: 600;
+          color: rgba(148, 163, 184, 0.8);
         }
         .source-category-tabs button[aria-pressed="true"] {
           background: rgba(56, 189, 248, 0.22);
           color: #e8fcff;
           box-shadow: inset 0 0 0 1px rgba(99, 231, 245, 0.26);
+        }
+        .source-category-tabs button[aria-pressed="true"] .category-count {
+          color: #a5f3fc;
         }
         .solo-pitch-select-wrap {
           display: inline-flex;
@@ -769,6 +796,10 @@ const InstrumentSelector = memo(({
           background: rgba(12, 28, 60, 0.88);
           color: #ffffff;
           border-color: rgba(99, 231, 245, 0.45);
+        }
+        .instrument-btn.is-pinned {
+          border-color: rgba(251, 191, 36, 0.34);
+          background: linear-gradient(150deg, rgba(16, 30, 58, 0.78), rgba(24, 34, 62, 0.68));
         }
         .instrument-btn.active {
           background: linear-gradient(150deg, rgba(44, 179, 218, 0.24), rgba(99, 102, 241, 0.18));
