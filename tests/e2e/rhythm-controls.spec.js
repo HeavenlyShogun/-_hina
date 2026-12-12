@@ -28,7 +28,7 @@ test('keeps rhythm controls responsive and locks instrument changes during playb
   await expect(bpmSlider).toHaveValue('90');
   await expect(page.locator('#lyre-keyboard')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Soft Lead' }).click();
+  await page.getByRole('button', { name: /Synth Lead/ }).click();
 
   const transport = page.locator('section[aria-label="主播放控制列"]');
   await transport.getByRole('button', { name: '播放', exact: true }).click();

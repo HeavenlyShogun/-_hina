@@ -4,12 +4,14 @@ import { enterWorkspace } from './helpers/enterWorkspace.js';
 function buildSampleSlimJsonBuffer(title, notePitch = 60) {
   const payload = {
     version: '3.2-ultra-slim',
-    meta: { title, displayTitle: title },
+    columns: ['startTick', 'durationTicks', 'note', 'velocity', 'trackId'],
+    meta: { title, displayTitle: title, sourceType: 'json' },
     transport: { bpm: 120, timeSigNum: 4, timeSigDen: 4, resolution: 480 },
+    tracks: [['Piano', 0, 'piano', 0, null, 0, []]],
     notes: [
-      { t: 0, d: 0.5, m: notePitch, v: 0.85 },
-      { t: 0.5, d: 0.5, m: notePitch + 4, v: 0.85 },
-      { t: 1.0, d: 0.5, m: notePitch + 7, v: 0.85 },
+      [0, 240, notePitch, 0.85, 0],
+      [240, 240, notePitch + 4, 0.85, 0],
+      [480, 240, notePitch + 7, 0.85, 0],
     ],
   };
   return Buffer.from(JSON.stringify(payload), 'utf-8');
@@ -42,6 +44,6 @@ test('supports batch score conversion with multi-select and batch export actions
   await expect(converter.getByRole('button', { name: '批量匯出 ESP32' })).toBeEnabled();
   await expect(converter.getByRole('button', { name: '批量匯出 JSON' })).toBeEnabled();
 
-  await converter.getByRole('button', { name: '載入' }).first().click();
+  await converter.getByRole('button', { name: '載入', exact: true }).first().click();
   await expect(converter.getByText('已載入：Batch Alpha')).toBeVisible();
 });

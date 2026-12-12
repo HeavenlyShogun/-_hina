@@ -290,7 +290,7 @@ const ImportExportHub = memo(({
     };
     const validation = validateScoreInput(enrichedPayload, { sourceName: file.name });
     if (!validation.valid) {
-      throw new Error(`${file.name} 譜面驗證未通過：${validation.errors[0] || '格式異常'}`);
+      throw new Error(`${file.name} 譜面驗證未通過：${validation.errors[0]?.message || '格式異常'}`);
     }
     if (shouldLoadNow) {
       onLoadLocalScore?.(enrichedPayload, gridSize ? { gridSize } : undefined);
@@ -316,7 +316,7 @@ const ImportExportHub = memo(({
     }
     const validation = validateScoreInput(raw, { sourceName: file.name, bpm });
     if (!validation.valid) {
-      throw new Error(`${file.name} 無法解析：${validation.errors[0] || '未找到可播放音符'}`);
+      throw new Error(`${file.name} 無法解析：${validation.errors[0]?.message || '未找到可播放音符'}`);
     }
     const payload = convertTxtScoreToSlim(raw, {
       title: getFileTitle(file.name),

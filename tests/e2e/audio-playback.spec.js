@@ -6,7 +6,7 @@ test('loads the default slim score and starts audible playback state', async ({ 
 
   await expect(page.locator('#active-score-selector')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Soft Lead' }).click();
+  await page.getByRole('button', { name: /Synth Lead/ }).click();
   await page.keyboard.down('q');
   await expect(page.locator('.lyre-key-button.playing-active').first()).toBeVisible();
   await page.keyboard.up('q');

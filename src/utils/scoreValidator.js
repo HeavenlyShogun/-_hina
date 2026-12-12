@@ -118,7 +118,9 @@ export function validateScoreInput(input, options = {}) {
       const schemaResult = validateSlimScoreV32(parsedScore);
       if (!schemaResult.valid) {
         schemaResult.errors.forEach((err) => {
-          pushIssue(errors, err.path || 'schema', err.message || 'Slim 3.2 schema 錯誤');
+          const message = typeof err === 'string' ? err : (err?.message || 'Slim 3.2 schema 錯誤');
+          const path = typeof err === 'object' && err?.path ? err.path : 'schema';
+          pushIssue(errors, path, message);
         });
       }
       const trackCount = Array.isArray(parsedScore.tracks) ? parsedScore.tracks.length : 0;
