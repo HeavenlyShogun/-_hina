@@ -5,8 +5,9 @@ import {
   isPercussionTrack,
   normalizeMidiChannel,
 } from './midiChannel.js';
+import { isEsp32SongTxt, parseEsp32SongTxtToSlim } from './txtScoreParser.js';
 
-const OCTAVE_PREFIXES = new Set(['+', '-', '??', '??']);
+const OCTAVE_PREFIXES = new Set(['+', '-', '＋', '－', '↑', '↓']);
 const DEFAULT_TRACK_ID = 'main';
 const DEFAULT_NOTE_VELOCITY = 0.85;
 const GM_PROGRAM_SOUNDFONTS = [
@@ -2034,6 +2035,11 @@ export function parseScoreJson(scoreJson, config = {}) {
   const transposeFixedPitch = (
     originalFormat === 'midi'
     || originalFormat === 'musicxml'
+    || originalFormat === 'mxl'
+    || originalFormat === 'esp32-txt'
+    || originalFormat === 'txt'
+    || originalFormat === 'recording'
+    || scoreJson.playback?.fixedPitch === true
     || scoreJson.version === '3.2-ultra-slim'
   );
   const fixedPitchOffset = transposeFixedPitch ? playback.globalKeyOffset : 0;
@@ -2181,9 +2187,133 @@ export function parseScoreJson(scoreJson, config = {}) {
   });
 }
 
+function parseTextScoreAuto(text, config = {}) {
+  const cleanText = String(text ?? '').replace(/^\uFEFF/u, '');
+  const trimmed = cleanText.trim();
+  if (!trimmed) {
+    return buildNormalizedResult([], createPlaybackState(config));
+  }
+
+  if (trimmed.startsWith('{')) {
+    const parsed = JSON.parse(trimmed);
+    return parseScoreJson(parsed, config);
+  }
+
+  if (isEsp32SongTxt(cleanText)) {
+    const slim = parseEsp32SongTxtToSlim(cleanText, config);
+    return parseScoreJson(slim, config);
+  }
+
+  if (looksLikeNumberedGridText(cleanText)) {
+    return parseNumberedGridNotation(cleanText, config);
+  }
+
+  if (looksLikeTimedTokenText(cleanText)) {
+    return parseTimedTokenNotation(cleanText, config);
+  }
+
+  if (cleanText.includes('/')) {
+    return parseBeatLegacyScoreText(cleanText, config);
+  }
+
+  const hasLegacyLyreSyntax = /(?:^|[\s|])[+-][1-7]|\([1-7a-z#b+-]+\)/iu.test(cleanText);
+  if (!hasLegacyLyreSyntax && looksLikeJianpuText(cleanText)) {
+    try {
+      return parseJianpuScoreText(cleanText, config);
+    } catch {
+      return parseLegacyScoreText(cleanText, config);
+    }
+  }
+
+  return parseLegacyScoreText(cleanText, config);
+}
+
+export function convertTxtScoreToSlim(text, options = {}) {
+  const cleanText = String(text ?? '').replace(/^\uFEFF/u, '');
+  const trimmed = cleanText.trim();
+  if (!trimmed) {
+    throw new Error('文字譜內容為空。');
+  }
+
+  if (trimmed.startsWith('{')) {
+    return JSON.parse(trimmed);
+  }
+
+  if (isEsp32SongTxt(cleanText)) {
+    return parseEsp32SongTxtToSlim(cleanText, options);
+  }
+
+  const normalized = parseTextScoreAuto(cleanText, options);
+  const resolution = normalized.playback?.resolution || PPQ;
+  const bpm = normalized.playback?.bpm || DEFAULT_SCORE_PARAMS.bpm;
+  const title = options.title
+    || String(options.fileName || 'Text Score').replace(/\.[^.]+$/u, '')
+    || 'Text Score';
+
+  const notes = (normalized.events || [])
+    .filter((event) => !event?.isRest)
+    .map((event) => {
+      let midi = toFiniteOrNull(event.midi);
+      if (midi === null && event.k) {
+        const keyEntry = ALL_KEYS_FLAT.find((item) => item.k === event.k);
+        if (keyEntry) {
+          midi = noteNameToMidi(keyEntry.n);
+        }
+      }
+      if (midi === null && Number.isFinite(Number(event.frequency)) && Number(event.frequency) > 0) {
+        midi = Math.round(69 + 12 * Math.log2(Number(event.frequency) / 440));
+      }
+      if (midi === null) return null;
+
+      return [
+        Math.max(0, Math.round(Number(event.startTick ?? event.tick) || 0)),
+        Math.max(1, Math.round(Number(event.durationTicks ?? event.durationTick) || 120)),
+        Math.max(0, Math.min(127, Math.round(midi))),
+        Number(clampVelocity(event.v ?? DEFAULT_NOTE_VELOCITY).toFixed(4)),
+        0,
+      ];
+    })
+    .filter(Boolean)
+    .sort((a, b) => a[0] - b[0] || a[2] - b[2]);
+
+  if (!notes.length) {
+    throw new Error('無法從 .txt 檔案解析出任何有效音符。');
+  }
+
+  return {
+    version: '3.2-ultra-slim',
+    columns: ['startTick', 'durationTicks', 'note', 'velocity', 'trackId'],
+    meta: {
+      title,
+      displayTitle: title,
+      sourceType: 'txt',
+      originalFormat: 'txt',
+      storageFormat: 'hina-slim-score@3.2',
+      fileName: options.fileName || `${title}.txt`,
+    },
+    transport: {
+      bpm,
+      timeSigNum: normalized.playback?.timeSigNum || DEFAULT_SCORE_PARAMS.timeSigNum,
+      timeSigDen: normalized.playback?.timeSigDen || DEFAULT_SCORE_PARAMS.timeSigDen,
+      resolution,
+    },
+    playback: {
+      tone: options.tone ?? DEFAULT_SCORE_PARAMS.tone,
+      globalKeyOffset: Number(options.globalKeyOffset) || 0,
+      scaleMode: options.scaleMode ?? DEFAULT_SCORE_PARAMS.scaleMode,
+      reverb: options.reverb ?? DEFAULT_SCORE_PARAMS.reverb,
+      accidentals: options.accidentals ?? {},
+      fixedPitch: true,
+      tempoMap: [{ startTick: 0, bpm }],
+    },
+    tracks: [['Text Score', 0, 'Acoustic Grand Piano', 0, 'melody', 0]],
+    notes,
+  };
+}
+
 function normalizeScoreSourceUncached(input, config = {}) {
   if (typeof input === 'string') {
-    throw new Error('文字鍵盤譜與數字譜已停止作為讀取格式；請匯入 MIDI、MusicXML/MXL，或使用壓縮後 JSON/Slim JSON。');
+    return parseTextScoreAuto(input, config);
   }
 
   if (input && typeof input === 'object') {

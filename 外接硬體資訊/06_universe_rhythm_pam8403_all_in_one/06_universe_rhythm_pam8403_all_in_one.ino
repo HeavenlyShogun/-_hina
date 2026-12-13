@@ -1,10 +1,12 @@
 /**
  * ============================================================================
- * 檔案名稱: 06_universe_rhythm_pam8403_all_in_one.ino (v4.2 無螢幕實體四鍵脫機版)
+ * 檔案名稱: 06_universe_rhythm_pam8403_all_in_one.ino (v4.3.1 無螢幕四鍵高音清澈強化版)
  * 專案主軸: MIDI -> 網頁「匯入匯出」分頁匯出 .txt -> MicroSD -> ESP32 DAC + PAM8403
- *           支援單音 (60,240,10) 與 4 聲部多音和弦 (48+60+64+67,240,10) 格式
- *           完全移除 OLED 螢幕相依，支援「實體四鍵盲按提示音脫機操作」、「/boot.txt 開機音效」
- *           與「序列埠 115200 雙軌除錯控制」
+ *           完整復刻原 MIDI 音域 (MIDI 12–123 / 16Hz–10.2kHz)、支援最多 6 聲部延音和弦、
+ *           選配打擊脈衝 (D:36/38/42) 與舊版單音相容格式
+ *           v4.3.1 高音強化：16-bit 精度線性內插正弦查表、軟限幅高有效解析度輸出、高音柔化曲線
+ *           完全移除 OLED 螢幕與外掛函式庫相依，支援「實體四鍵盲按提示音脫機操作」、
+ *           「/boot.txt 開機音效」與「序列埠 115200 雙軌除錯控制」
  *
  * 硬體腳位總表 (ESP32 DevKit 30-Pin 洞洞板定案):
  *   - PAM8403 power+ -> ESP32 VIN (5V)
@@ -16,7 +18,7 @@
  *   - MicroSD (VSPI) -> VCC: VIN (5V), GND: GND, CS: D5, SCK: D18, MISO: D19, MOSI: D23
  *   - 4 顆實體按鈕 (INPUT_PULLUP，按下導通至 GND = LOW):
  *       * 按鈕 1：上一首      -> D27 (GPIO 27)
- *       * 按鈕 2：暫停 / 播放 -> D33 (GPIO 33)
+ *       * 按鈕 2：暫停 / 播放 -> D33 (GPIO 33，在 21 鍵模式中按下可退出)
  *       * 按鈕 3：下一首      -> TX2 (GPIO 17，未啟用 Serial2)
  *       * 按鈕 4：多功能鍵    -> RX2 (GPIO 16，短按 <1s 切循環 / 長按 >=1s 切音色)
  * ============================================================================
@@ -52,8 +54,8 @@
 #define BTN_DEBOUNCE_MS   50
 #define BTN_LONG_PRESS_MS 1000
 
-// 合成引擎參數（22.05 kHz 高速查表法，支援最多 4 聲部和弦即時混音）
-#define MAX_CHORD_VOICES  4
+// 合成引擎參數（22.05 kHz 高速線性內插查表，支援最多 6 聲部延音和弦＋選配打擊脈衝混音）
+#define MAX_CHORD_VOICES  6
 #define SYNTH_SAMPLE_RATE 22050.0f
 #define SYNTH_PERIOD_US   45
 
@@ -103,21 +105,51 @@ std::vector<String> txtPlaylist;
 int  currentTrackIdx = 0;
 File currentSongFile;
 
-// 256 點高速正弦波查表（範圍 -127 ~ +127）
-int8_t sineLUT[256];
+// 257 點 16-bit 精度正弦波查表（範圍 -16384 ~ +16384，尾端重複首點供線性內插免取模）
+int16_t sineLUT[257];
 
-// 調音與安全保護參數
-int   dacAmplitude   = 18;     // 安全預設振幅 18（範圍 4 ~ 45，搭配 PAM8403 旋鈕）
-float speedScale     = 1.00f;  // 播放速度倍率 0.50x ~ 2.00x
-bool  musicBoxTimbre = true;   // true: 音樂盒柔音 / false: 純淨正弦波
-bool  protectBass    = false;  // false: 預設完整原 MIDI 音域不折疊 / true: 低頻護盆 (< MIDI 48 自動升八度)
-bool  loopSingle     = false;  // false: 全部列表循環 / true: 單曲循環
+// 調音與安全保護參數（預設完整原 MIDI 音域 MIDI 12–123，提高有效位元解析度，建議搭配調小 PAM8403 旋鈕）
+int   dacAmplitude    = 42;     // 高解析度預設振幅 42（安全範圍 8 ~ 95，搭配軟限幅防削波）
+float speedScale      = 1.00f;  // 播放速度倍率 0.50x ~ 2.00x
+bool  musicBoxTimbre  = true;   // true: 音樂盒柔音 / false: 純淨正弦波
+bool  protectBass     = false;  // false: 完整原 MIDI 音域 / true: 小喇叭低頻護盆 (<MIDI 48 升八度)
+bool  loopSingle      = false;  // false: 全部列表循環 / true: 單曲循環
+int   liveOctaveShift = 0;      // MODE_LIVE_KEY 八度移調 (-2 ~ +2)
 
 void initSineLUT() {
   for (int i = 0; i < 256; i++) {
-    float angle = (2.0f * M_PI * (float)i) / 256.0f;
-    sineLUT[i] = (int8_t)lroundf(sinf(angle) * 127.0f);
+    double angle = (2.0 * M_PI * (double)i) / 256.0;
+    sineLUT[i] = (int16_t)lround(sin(angle) * 16384.0);
   }
+  sineLUT[256] = sineLUT[0];
+}
+
+// 定點線性內插正弦取樣（大幅降低高頻相位截斷雜訊，回傳範圍約 -16384 ~ +16384）
+inline int32_t sampleSineInterp(uint32_t phase) {
+  uint8_t idx  = (uint8_t)(phase >> 24);
+  int32_t frac = (int32_t)((phase >> 16) & 0xFF);
+  int32_t s0   = sineLUT[idx];
+  int32_t s1   = sineLUT[idx + 1];
+  return s0 + (((s1 - s0) * frac) >> 8);
+}
+
+// 平滑軟限幅：±72 以內完全線性無失真，超過後 C1 連續壓縮至 ±104 內，提高有效解析度並防硬削波破音
+inline int softClipOffset(float x) {
+  const float knee = 72.0f;
+  const float ceiling = 104.0f;
+  float ax = fabsf(x);
+  if (ax <= knee) return (int)lroundf(x);
+  float excess = ax - knee;
+  float headroom = ceiling - knee;
+  float compressed = knee + (headroom * excess) / (headroom + excess);
+  return (x >= 0.0f) ? (int)lroundf(compressed) : -(int)lroundf(compressed);
+}
+
+// 高音柔化曲線：針對小口徑喇叭 1.8kHz–4kHz 易刺耳共振區平順微幅衰減，減少尖銳感
+inline float calcHighNoteGain(float freqHz) {
+  if (freqHz <= 1800.0f) return 1.00f;
+  if (freqHz >= 4000.0f) return 0.78f;
+  return 1.00f - 0.22f * ((freqHz - 1800.0f) / 2200.0f);
 }
 
 // ==================== 3. 輸入偵測（抗換行符 + 四鍵非阻塞去抖動） ====================
@@ -165,11 +197,9 @@ void pollButtons() {
     if (funcReading != funcButton.stableState) {
       funcButton.stableState = funcReading;
       if (funcButton.stableState == LOW) {
-        // 按下瞬間：開始計時並清除長按旗標
         funcPressStartMs = now;
         funcLongTriggered = false;
       } else {
-        // 放開瞬間：僅在未觸發長按時才觸發短按事件
         if (!funcLongTriggered && pendingBtnEvent == BTN_NONE) {
           pendingBtnEvent = BTN_FUNC_SHORT;
         }
@@ -195,7 +225,7 @@ bool shouldInterruptPlayback() {
   return false;
 }
 
-// ==================== 4. DAC 軟啟動、提示音與 4 聲部和弦合成引擎 ====================
+// ==================== 4. DAC 軟啟動、提示音與 6 聲部和弦＋打擊混音引擎 ====================
 void softRampDAC(uint8_t fromVal, uint8_t toVal) {
   if (fromVal == toVal) {
     dacWrite(DAC_LEFT_PIN, toVal);
@@ -223,7 +253,7 @@ float midiToFreq(int midiNote) {
   if (protectBass) {
     while (note < 48) note += 12;
   }
-  return 440.0f * powf(2.0f, (note - 69) / 12.0f);
+  return (float)(440.0 * pow(2.0, ((double)(note - 69)) / 12.0));
 }
 
 bool waitSilence(uint32_t ms, bool allowInterrupt) {
@@ -237,16 +267,16 @@ bool waitSilence(uint32_t ms, bool allowInterrupt) {
 }
 
 /**
- * 盲按與開機專用的安全低振幅提示音（純淨正弦波 + 平滑淡入淡出，無爆音）
+ * 盲按與開機專用的安全低振幅提示音（線性內插純淨正弦波 + 平滑淡入淡出，無爆音）
  */
 void playBeepTone(float freqHz, uint32_t durationMs) {
-  if (freqHz < 24.0f || durationMs == 0) {
+  if (freqHz < 16.0f || durationMs == 0) {
     lockDACMid();
     return;
   }
 
-  const int beepAmp = min(dacAmplitude, 16);
-  const float scale = (float)beepAmp / 127.0f;
+  const int beepAmp = min(dacAmplitude, 28);
+  const float scale = (float)beepAmp / 16384.0f;
   const uint32_t step = (uint32_t)(((double)freqHz * 4294967296.0) / (double)SYNTH_SAMPLE_RATE);
   uint32_t phase = 0;
 
@@ -270,9 +300,9 @@ void playBeepTone(float freqHz, uint32_t durationMs) {
       env = (float)(totalSamples - i) / (float)releaseSamples;
     }
 
-    uint8_t idx = (uint8_t)(phase >> 24);
-    int offset = (int)((float)sineLUT[idx] * scale * env);
-    uint8_t val = (uint8_t)constrain(DAC_MID + offset, DAC_MID - 45, DAC_MID + 45);
+    int32_t s = sampleSineInterp(phase);
+    int offset = softClipOffset((float)s * scale * env);
+    uint8_t val = (uint8_t)constrain(DAC_MID + offset, 24, 232);
     dacWrite(DAC_LEFT_PIN, val);
     dacWrite(DAC_RIGHT_PIN, val);
     phase += step;
@@ -294,35 +324,64 @@ void playBeepPattern(float freqHz, uint32_t toneMs, int count, uint32_t gapMs) {
   lockDACMid();
 }
 
-bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bool leftOn, bool rightOn, bool allowInterrupt) {
+bool playChordSmooth(
+    const float* freqs,
+    int voiceCount,
+    uint32_t durationMs,
+    bool leftOn,
+    bool rightOn,
+    bool allowInterrupt,
+    int drumMidi = 0) {
   int validCount = 0;
   uint32_t phases[MAX_CHORD_VOICES] = {0};
   uint32_t steps[MAX_CHORD_VOICES]  = {0};
   bool useHarmonic[MAX_CHORD_VOICES] = {false};
+  int32_t voiceGainQ8[MAX_CHORD_VOICES] = {256};
+  float maxFreq = 0.0f;
 
   for (int v = 0; v < voiceCount && validCount < MAX_CHORD_VOICES; v++) {
     float f = freqs[v];
     if (f >= 16.0f && f <= 10200.0f) {
       steps[validCount] = (uint32_t)(((double)f * 4294967296.0) / (double)SYNTH_SAMPLE_RATE);
       useHarmonic[validCount] = musicBoxTimbre && (f <= 3500.0f);
+      // 以 Q8 定點保存每聲部高音柔化權重（256 = 1.00x），避免內圈浮點乘法
+      voiceGainQ8[validCount] = (int32_t)lroundf(calcHighNoteGain(f) * 256.0f);
+      if (f > maxFreq) maxFreq = f;
       validCount++;
     }
   }
 
-  if (durationMs == 0 || validCount == 0) {
+  bool hasDrum = (drumMidi > 0 && drumMidi <= 127);
+  if (durationMs == 0 || (validCount == 0 && !hasDrum)) {
     return waitSilence(durationMs, allowInterrupt);
   }
 
   uint32_t totalSamples   = (uint32_t)((durationMs * SYNTH_SAMPLE_RATE) / 1000.0f);
-  uint32_t attackSamples  = (uint32_t)(0.010f * SYNTH_SAMPLE_RATE);
+  // 高音 (>= C6) 略微延長淡入至 13ms，消除起音瞬態毛刺
+  float attackSec         = (maxFreq >= 1046.0f) ? 0.013f : 0.010f;
+  uint32_t attackSamples  = (uint32_t)(attackSec * SYNTH_SAMPLE_RATE);
   uint32_t releaseSamples = (uint32_t)(0.016f * SYNTH_SAMPLE_RATE);
   if (attackSamples + releaseSamples > totalSamples) {
     attackSamples  = totalSamples / 3;
     releaseSamples = totalSamples / 3;
   }
 
-  static const float voiceGainTable[MAX_CHORD_VOICES + 1] = {0.0f, 1.00f, 0.62f, 0.45f, 0.36f};
-  const float perVoiceScale = (voiceGainTable[validCount] * (float)dacAmplitude) / 127.0f;
+  // 6 聲部動態正規化，搭配軟限幅提高有效解析度
+  static const float voiceGainTable[MAX_CHORD_VOICES + 1] = {0.0f, 1.00f, 0.68f, 0.52f, 0.42f, 0.36f, 0.31f};
+  const float perVoiceScale = (validCount > 0)
+      ? ((voiceGainTable[validCount] * (float)dacAmplitude) / 16384.0f)
+      : 0.0f;
+
+  // 選配打擊脈衝（D:36 大鼓快速降頻正弦 / D:38 小鼓與 D:42 鈸類短噪音脈衝）
+  uint32_t drumSamples = 0;
+  bool isKickDrum = (drumMidi == 35 || drumMidi == 36);
+  bool isHatDrum  = (drumMidi == 42 || drumMidi == 44 || drumMidi == 46 || drumMidi >= 49);
+  uint32_t kickPhase = 0;
+  uint32_t lfsr = 0xACE1u ^ (uint32_t)(drumMidi * 131u);
+  if (hasDrum) {
+    float burstSec = isKickDrum ? 0.085f : (isHatDrum ? 0.040f : 0.070f);
+    drumSamples = min(totalSamples, (uint32_t)(burstSec * SYNTH_SAMPLE_RATE));
+  }
 
   float decayEnv = 1.0f;
   const float decayFactor = musicBoxTimbre ? 0.99991f : 1.0f;
@@ -332,7 +391,7 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
   bool interrupted = false;
 
   for (uint32_t i = 0; i < totalSamples; i++) {
-    // 每 ~3ms 檢查實體四鍵、Serial 與餵狗
+    // 每 ~2.9ms 檢查實體四鍵、Serial 與餵狗
     if ((i & 0x3F) == 0) {
       yield();
       if (allowInterrupt && shouldInterruptPlayback()) {
@@ -352,18 +411,36 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
 
     int32_t mixed = 0;
     for (int v = 0; v < validCount; v++) {
-      uint8_t idx1 = (uint8_t)(phases[v] >> 24);
-      int32_t sample = sineLUT[idx1];
+      int32_t sample = sampleSineInterp(phases[v]);
       if (useHarmonic[v]) {
-        uint8_t idx2 = (uint8_t)((phases[v] >> 23) & 0xFF);
-        sample = ((sample * 82) + (sineLUT[idx2] * 18)) / 100;
+        int32_t harm2 = sampleSineInterp(phases[v] << 1);
+        sample = ((sample * 82) + (harm2 * 18)) / 100;
       }
-      mixed += sample;
+      mixed += (sample * voiceGainQ8[v]) >> 8;
       phases[v] += steps[v];
     }
 
-    int offset = (int)((float)mixed * perVoiceScale * env);
-    uint8_t val = (uint8_t)constrain(DAC_MID + offset, DAC_MID - 52, DAC_MID + 52);
+    float offsetF = (float)mixed * perVoiceScale * env;
+
+    if (hasDrum && i < drumSamples && drumSamples > 0) {
+      float dEnv = 1.0f - ((float)i / (float)drumSamples);
+      dEnv *= dEnv;
+      float dNorm = 0.0f;
+      if (isKickDrum) {
+        float kickHz = 48.0f + 92.0f * dEnv;
+        kickPhase += (uint32_t)(((double)kickHz * 4294967296.0) / (double)SYNTH_SAMPLE_RATE);
+        dNorm = (float)sampleSineInterp(kickPhase) / 16384.0f;
+      } else {
+        uint32_t bit = ((lfsr >> 0) ^ (lfsr >> 2) ^ (lfsr >> 3) ^ (lfsr >> 5)) & 1u;
+        lfsr = (lfsr >> 1) | (bit << 15);
+        dNorm = ((float)((int32_t)(lfsr & 0xFF) - 128)) / 128.0f;
+        if (isHatDrum) dNorm *= 0.55f;
+      }
+      offsetF += dNorm * ((float)dacAmplitude * 0.42f) * dEnv;
+    }
+
+    int offset = softClipOffset(offsetF);
+    uint8_t val = (uint8_t)constrain(DAC_MID + offset, 24, 232);
 
     dacWrite(DAC_LEFT_PIN,  leftOn  ? val : DAC_MID);
     dacWrite(DAC_RIGHT_PIN, rightOn ? val : DAC_MID);
@@ -373,18 +450,18 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
   }
 
   // 若中途被按鈕或序列埠中斷，執行 10ms 平滑淡出防爆音
-  if (interrupted && lastEnv > 0.01f) {
+  if (interrupted && lastEnv > 0.01f && validCount > 0) {
     const uint32_t fadeSamples = 220;
     for (uint32_t j = 0; j < fadeSamples; j++) {
       float env = lastEnv * (1.0f - (float)j / (float)fadeSamples);
       int32_t mixed = 0;
       for (int v = 0; v < validCount; v++) {
-        uint8_t idx1 = (uint8_t)(phases[v] >> 24);
-        mixed += sineLUT[idx1];
+        int32_t sample = sampleSineInterp(phases[v]);
+        mixed += (sample * voiceGainQ8[v]) >> 8;
         phases[v] += steps[v];
       }
-      int offset = (int)((float)mixed * perVoiceScale * env);
-      uint8_t val = (uint8_t)constrain(DAC_MID + offset, DAC_MID - 52, DAC_MID + 52);
+      int offset = softClipOffset((float)mixed * perVoiceScale * env);
+      uint8_t val = (uint8_t)constrain(DAC_MID + offset, 24, 232);
       dacWrite(DAC_LEFT_PIN,  leftOn  ? val : DAC_MID);
       dacWrite(DAC_RIGHT_PIN, rightOn ? val : DAC_MID);
       delayMicroseconds(SYNTH_PERIOD_US);
@@ -397,7 +474,7 @@ bool playChordSmooth(const float* freqs, int voiceCount, uint32_t durationMs, bo
 
 bool playNoteSmooth(float freqHz, uint32_t durationMs, bool leftOn, bool rightOn, bool allowInterrupt) {
   float single[1] = { freqHz };
-  return playChordSmooth(single, 1, durationMs, leftOn, rightOn, allowInterrupt);
+  return playChordSmooth(single, 1, durationMs, leftOn, rightOn, allowInterrupt, 0);
 }
 
 // ==================== 5. MicroSD .txt 掃描、/boot.txt 與譜面播放 ====================
@@ -408,13 +485,19 @@ void closeCurrentSong() {
 }
 
 /**
- * 支援舊版單音格式 (60,240,10) 與多音和弦格式 (48+60+64+67,240,10)
+ * 支援舊版單音格式 (60,240,10)、v4.3 6 聲部和弦 (48+60+64+67+72+76,240,10) 與選配打擊脈衝 (D:36)
  */
-bool parseCsvChordLine(String line, int* midiNotesOut, int &noteCountOut, uint32_t &durOut, uint32_t &gapOut) {
+bool parseCsvChordLine(
+    String line,
+    int* midiNotesOut,
+    int &noteCountOut,
+    int &drumMidiOut,
+    uint32_t &durOut,
+    uint32_t &gapOut) {
   line.trim();
   if (line.length() == 0) return false;
   if (line.startsWith("#") || line.startsWith("//")) return false;
-  if (!isDigit(line[0])) return false;
+  if (!isDigit(line[0]) && line[0] != 'D' && line[0] != 'd') return false;
 
   int c1 = line.indexOf(',');
   if (c1 < 0) return false;
@@ -424,14 +507,22 @@ bool parseCsvChordLine(String line, int* midiNotesOut, int &noteCountOut, uint32
   noteSpec.trim();
 
   noteCountOut = 0;
+  drumMidiOut = 0;
   int startPos = 0;
-  while (startPos < (int)noteSpec.length() && noteCountOut < MAX_CHORD_VOICES) {
+  while (startPos < (int)noteSpec.length()) {
     int plusPos = noteSpec.indexOf('+', startPos);
     String token = (plusPos < 0) ? noteSpec.substring(startPos) : noteSpec.substring(startPos, plusPos);
     token.trim();
-    int midiVal = token.toInt();
-    if (midiVal > 0 && midiVal <= 127) {
-      midiNotesOut[noteCountOut++] = midiVal;
+    if (token.startsWith("D:") || token.startsWith("d:")) {
+      int dVal = token.substring(2).toInt();
+      if (dVal > 0 && dVal <= 127 && drumMidiOut == 0) {
+        drumMidiOut = dVal;
+      }
+    } else if (noteCountOut < MAX_CHORD_VOICES) {
+      int midiVal = token.toInt();
+      if (midiVal > 0 && midiVal <= 127) {
+        midiNotesOut[noteCountOut++] = midiVal;
+      }
     }
     if (plusPos < 0) break;
     startPos = plusPos + 1;
@@ -519,17 +610,18 @@ void playOneShotTxtFile(const String &path) {
     String line = bootFile.readStringUntil('\n');
     int midiNotes[MAX_CHORD_VOICES] = {0};
     int noteCount = 0;
+    int drumMidi = 0;
     uint32_t durMs = 0, gapMs = 0;
-    if (!parseCsvChordLine(line, midiNotes, noteCount, durMs, gapMs)) continue;
+    if (!parseCsvChordLine(line, midiNotes, noteCount, drumMidi, durMs, gapMs)) continue;
 
-    if (noteCount <= 0) {
+    if (noteCount <= 0 && drumMidi <= 0) {
       if (!waitSilence(durMs + gapMs, true)) break;
     } else {
       float freqs[MAX_CHORD_VOICES] = {0};
       for (int i = 0; i < noteCount; i++) {
         freqs[i] = midiToFreq(midiNotes[i]);
       }
-      if (!playChordSmooth(freqs, noteCount, durMs, true, true, true)) break;
+      if (!playChordSmooth(freqs, noteCount, durMs, true, true, true, drumMidi)) break;
       if (gapMs > 0) {
         if (!waitSilence(gapMs, true)) break;
       }
@@ -583,7 +675,7 @@ bool openTrack(int idx) {
     return false;
   }
 
-  Serial.printf("[播放] [%d/%d] %s (Amp=%d, Speed=%.2fx, Timbre=%s, Loop=%s, Bass=%s)\n",
+  Serial.printf("[播放] [%d/%d] %s (Amp=%d/95, Speed=%.2fx, Timbre=%s, Loop=%s, Bass=%s)\n",
                 currentTrackIdx + 1, (int)txtPlaylist.size(),
                 path.c_str(), dacAmplitude, speedScale,
                 musicBoxTimbre ? "BOX" : "SIN",
@@ -685,27 +777,31 @@ void stepTxtPlayback() {
     if (!loopSingle) {
       currentTrackIdx = (currentTrackIdx + 1) % (int)txtPlaylist.size();
     }
-    openTrack(currentTrackIdx);
+    if (!openTrack(currentTrackIdx)) {
+      currentMode = MODE_MUTE;
+      lockDACMid();
+    }
     return;
   }
 
   String line = currentSongFile.readStringUntil('\n');
   int midiNotes[MAX_CHORD_VOICES] = {0};
   int noteCount = 0;
+  int drumMidi = 0;
   uint32_t durMs = 0, gapMs = 0;
-  if (!parseCsvChordLine(line, midiNotes, noteCount, durMs, gapMs)) return;
+  if (!parseCsvChordLine(line, midiNotes, noteCount, drumMidi, durMs, gapMs)) return;
 
   uint32_t scaledDur = (uint32_t)max(20.0f, (float)durMs / speedScale);
   uint32_t scaledGap = (uint32_t)((float)gapMs / speedScale);
 
-  if (noteCount <= 0) {
+  if (noteCount <= 0 && drumMidi <= 0) {
     waitSilence(scaledDur + scaledGap, true);
   } else {
     float freqs[MAX_CHORD_VOICES] = {0};
     for (int i = 0; i < noteCount; i++) {
       freqs[i] = midiToFreq(midiNotes[i]);
     }
-    if (!playChordSmooth(freqs, noteCount, scaledDur, true, true, true)) return;
+    if (!playChordSmooth(freqs, noteCount, scaledDur, true, true, true, drumMidi)) return;
     if (scaledGap > 0) {
       waitSilence(scaledGap, true);
     }
@@ -730,7 +826,7 @@ void runGentleSpeakerTest() {
   closeCurrentSong();
   currentMode = MODE_MUTE;
   hasRealSerialCmd();
-  Serial.printf("\n[自檢] 開始左右喇叭與立體聲和弦安全低振幅自檢 (Amp=%d)...\n", dacAmplitude);
+  Serial.printf("\n[自檢] 開始左右喇叭與立體聲 6 聲部和弦高音清澈自檢 (Amp=%d/95)...\n", dacAmplitude);
 
   Serial.println("  1/4 左喇叭 (D25 / GPIO 25 -> in L) 440Hz (A4)...");
   if (!playNoteSmooth(440.0f, 700, true, false, true)) return;
@@ -740,22 +836,24 @@ void runGentleSpeakerTest() {
   if (!playNoteSmooth(523.25f, 700, false, true, true)) return;
   if (!waitSilence(200, true)) return;
 
-  Serial.println("  3/4 雙聲道立體聲 4 聲部和弦 (C4+E4+G4+C5)...");
+  Serial.println("  3/4 雙聲道立體聲 4 聲部和弦＋大鼓脈衝 (C4+E4+G4+C5+D:36)...");
   const float chord[] = {261.63f, 329.63f, 392.00f, 523.25f};
-  if (!playChordSmooth(chord, 4, 900, true, true, true)) return;
+  if (!playChordSmooth(chord, 4, 900, true, true, true, 36)) return;
   if (!waitSilence(200, true)) return;
 
-  Serial.println("  4/4 高音清澈度測試 (C6 -> C7)...");
-  if (!playNoteSmooth(1046.50f, 400, true, true, true)) return;
-  if (!waitSilence(80, true)) return;
-  if (!playNoteSmooth(2093.00f, 450, true, true, true)) return;
+  Serial.println("  4/4 高音清澈度測試 (C6 -> C7 -> C8，含線性內插與高音柔化)...");
+  if (!playNoteSmooth(1046.50f, 350, true, true, true)) return;
+  if (!waitSilence(70, true)) return;
+  if (!playNoteSmooth(2093.00f, 350, true, true, true)) return;
+  if (!waitSilence(70, true)) return;
+  if (!playNoteSmooth(4186.01f, 400, true, true, true)) return;
 
   lockDACMid();
   Serial.println("[自檢] 測試結束，已回到待機靜音 (DAC=128)。");
 }
 
 void printHelpMenu() {
-  Serial.println("\n========= Universe Rhythm v4.2 無螢幕實體四鍵 & Serial 操作速查 =========");
+  Serial.println("\n========= Universe Rhythm v4.3.1 無螢幕四鍵高音清澈強化版 速查 =========");
   Serial.println("  [實體按鈕 1] D27 (GPIO 27) : 上一首 .txt 譜面");
   Serial.println("  [實體按鈕 2] D33 (GPIO 33) : 播放 / 暫停 (或退出 21 鍵彈奏)");
   Serial.println("  [實體按鈕 3] TX2 (GPIO 17) : 下一首 .txt 譜面");
@@ -763,16 +861,16 @@ void printHelpMenu() {
   Serial.println("                               長按 (>=1s) 切音色 [1低=音樂盒 / 2高=正弦波]");
   Serial.println("  -----------------------------------------------------------------------");
   Serial.println("  [序列埠 115200] '0'     : 靜音鎖定 (DAC=128)");
-  Serial.println("                  't'     : 左右喇叭與立體聲安全低振幅自檢");
-  Serial.println("                  '2'/'p' : 播放 / 暫停 .txt 譜面");
+  Serial.println("                  't'     : 左右喇叭與和弦＋鼓點＋C6~C8 高音清澈自檢");
+  Serial.println("                  '2'/'p' : 播放 / 暫停 .txt 譜面 (支援 6 聲部＋D: 鼓點)");
   Serial.println("                  'n'/'b' : 下一首 / 上一首");
   Serial.println("                  'l'     : 列出 MicroSD .txt 歌單 (含 /boot.txt 狀態)");
-  Serial.println("                  '+'/'-' : 調整數位振幅 (4 ~ 45，預設 18)");
+  Serial.println("                  '+'/'-' : 調整數位振幅 (8 ~ 95，預設 42，軟限幅防削波)");
   Serial.println("                  '['/']' : 調整播放速度 (0.50x ~ 2.00x)");
   Serial.println("                  'w'     : 切換音色 (音樂盒柔音 / 純淨正弦波)");
   Serial.println("                  'r'     : 切換循環模式 (全部連播 / 單曲循環)");
-  Serial.println("                  'f'     : 切換音域模式 (預設完整原 MIDI 音域 / <MIDI 48 低頻護盆)");
-  Serial.println("                  '3'     : 21 鍵即時彈奏 ('0' 或按實體播放鍵退出)");
+  Serial.println("                  'f'     : 切換完整原 MIDI 音域 (預設) / 低頻護盆 (<MIDI 48)");
+  Serial.println("                  '3'     : 21 鍵即時彈奏 ('<'/'>'/'=' 移調，'0' 或按鈕 2 退出)");
   Serial.println("                  'h'/'?' : 顯示本說明");
   Serial.println("=========================================================================\n");
 }
@@ -822,14 +920,30 @@ void handleSerialCommands() {
         Serial.println("[模式 0] 已退出 21 鍵彈奏並鎖定靜音 (DAC=128)。");
         return;
       }
+      if (c == '<' || c == ',') {
+        liveOctaveShift = constrain(liveOctaveShift - 1, -2, 2);
+        Serial.printf("[模式 3] 八度移調：%+d\n", liveOctaveShift);
+        continue;
+      }
+      if (c == '>' || c == '.') {
+        liveOctaveShift = constrain(liveOctaveShift + 1, -2, 2);
+        Serial.printf("[模式 3] 八度移調：%+d\n", liveOctaveShift);
+        continue;
+      }
+      if (c == '=') {
+        liveOctaveShift = 0;
+        Serial.println("[模式 3] 八度移調已歸零 (0)");
+        continue;
+      }
       if (c == ' ') {
         waitSilence(180, false);
         continue;
       }
       int midi = keyCharToMidi(c);
       if (midi > 0) {
-        Serial.printf("  彈奏 '%c' -> MIDI %d\n", c, midi);
-        playNoteSmooth(midiToFreq(midi), 300, true, true, false);
+        int shifted = constrain(midi + liveOctaveShift * 12, 21, 108);
+        Serial.printf("  彈奏 '%c' -> MIDI %d (OCT %+d)\n", c, shifted, liveOctaveShift);
+        playNoteSmooth(midiToFreq(shifted), 300, true, true, false);
         waitSilence(40, false);
       }
       continue;
@@ -861,13 +975,13 @@ void handleSerialCommands() {
         break;
       case '+':
       case '=':
-        dacAmplitude = constrain(dacAmplitude + 3, 4, 45);
-        Serial.printf("[音量] 數位振幅 = %d / 45\n", dacAmplitude);
+        dacAmplitude = constrain(dacAmplitude + 4, 8, 95);
+        Serial.printf("[音量] 數位振幅 = %d / 95 (建議搭配調整 PAM8403 旋鈕)\n", dacAmplitude);
         break;
       case '-':
       case '_':
-        dacAmplitude = constrain(dacAmplitude - 3, 4, 45);
-        Serial.printf("[音量] 數位振幅 = %d / 45\n", dacAmplitude);
+        dacAmplitude = constrain(dacAmplitude - 4, 8, 95);
+        Serial.printf("[音量] 數位振幅 = %d / 95\n", dacAmplitude);
         break;
       case ']':
         speedScale = constrain(speedScale + 0.10f, 0.50f, 2.00f);
@@ -888,7 +1002,7 @@ void handleSerialCommands() {
       case 'f':
       case 'F':
         protectBass = !protectBass;
-        Serial.printf("[低頻] 切換為：%s\n", protectBass ? "低頻護盆保護 (<MIDI 48 升八度)" : "完整原 MIDI 音域");
+        Serial.printf("[低頻] 切換為：%s\n", protectBass ? "低頻護盆保護 (<MIDI 48 升八度)" : "完整原 MIDI 音域 (預設)");
         break;
       case 't':
       case 'T':
@@ -898,7 +1012,7 @@ void handleSerialCommands() {
         closeCurrentSong();
         currentMode = MODE_LIVE_KEY;
         lockDACMid();
-        Serial.println("[模式 3] 進入 21 鍵即時彈奏（輸入 '0' 或按實體播放鍵退出）。");
+        Serial.println("[模式 3] 進入 21 鍵即時彈奏（'<'/'>'/'=' 八度移調，輸入 '0' 或按實體播放鍵退出）。");
         break;
       case 'h':
       case 'H':
@@ -929,9 +1043,9 @@ void setup() {
 
   Serial.begin(115200);
   delay(400);
-  Serial.println("\n=================================================================");
-  Serial.println("  Universe Rhythm — ESP32 + PAM8403 (v4.2 無螢幕實體四鍵脫機版)");
-  Serial.println("=================================================================");
+  Serial.println("\n=====================================================================");
+  Serial.println("  Universe Rhythm — ESP32 + PAM8403 (v4.3.1 無螢幕四鍵高音清澈版)");
+  Serial.println("=====================================================================");
 
   SPI.begin(SPI_SCK_PIN, SPI_MISO_PIN, SPI_MOSI_PIN, SD_CS_PIN);
   if (SD.begin(SD_CS_PIN, SPI, 4000000)) {

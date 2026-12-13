@@ -324,6 +324,7 @@ export class PlaybackController {
       onVisualAttack: null,
       onVisualRelease: null,
       onVisualReset: null,
+      onVisualCosmicNote: null,
       onProgressUpdate: null,
       onStateChange: null,
       onPlaybackEnd: null,
@@ -887,6 +888,10 @@ export class PlaybackController {
     ) {
       const event = this.events[this.visualAttackIndex];
       this.visualAttackIndex += 1;
+
+      if (!event.isRest) {
+        this.callbacks.onVisualCosmicNote?.(event);
+      }
 
       if (!KEY_INFO_MAP[event.k] || isPercussionEvent(event)) {
         continue;
