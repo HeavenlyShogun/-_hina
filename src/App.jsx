@@ -925,10 +925,19 @@ function AppContent({
   }, [deleteCloudAccount, showToast]);
 
 
-  const handleExportLocal = useCallback((format = 'midi') => {
+  const handleExportLocal = useCallback((format = 'midi', exportOptions = {}) => {
     try {
-      const safeTitle = (scoreTitle.trim() || scoreDocument.title || 'score').replace(/[\\/:*?"<>|]+/g, '_');
-      const snapshot = buildCurrentScoreSnapshot(scoreTitle.trim() || scoreDocument.title);
+      const fallbackTitle = scoreTitle.trim() || scoreDocument.title || 'score';
+      const customFilename = typeof exportOptions?.filename === 'string'
+        ? exportOptions.filename.trim()
+        : '';
+      const rawBase = customFilename || fallbackTitle;
+      const safeStem = rawBase
+        .replace(/\.(mid|midi|json|txt)$/iu, '')
+        .replace(/[\\/:*?"<>|\r\n]+/gu, '_')
+        .replace(/^\.+|\.+$/gu, '')
+        .trim() || 'score';
+      const snapshot = buildCurrentScoreSnapshot(fallbackTitle);
       let filename;
       let blob;
 
@@ -938,10 +947,10 @@ function AppContent({
           showToast('目前譜面沒有可匯出的音符', 'error');
           return;
         }
-        filename = `${safeTitle}.mid`;
+        filename = `${safeStem}.mid`;
         blob = new Blob([midiBytes], { type: 'audio/midi' });
       } else {
-        filename = `${safeTitle}.json`;
+        filename = `${safeStem}.json`;
         blob = new Blob([JSON.stringify(snapshot.content ?? {}, null, 2)], { type: 'application/json;charset=utf-8' });
       }
 
@@ -1441,7 +1450,6 @@ function AppContent({
             <ImportExportHub
               score={editorScore}
               scoreTitle={scoreTitle}
-              setScoreTitle={setScoreTitle}
               bpm={bpm}
               timeSigNum={timeSigNum}
               timeSigDen={timeSigDen}

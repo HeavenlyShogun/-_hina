@@ -44,6 +44,48 @@ test('supports batch score conversion with multi-select and batch export actions
   await expect(converter.getByRole('button', { name: '批量匯出 ESP32' })).toBeEnabled();
   await expect(converter.getByRole('button', { name: '批量匯出 JSON' })).toBeEnabled();
 
+  // Verify per-item custom export filename in batch queue
+  const alphaRenameInput = converter.getByLabel('匯出檔名 Batch Alpha');
+  await alphaRenameInput.fill('custom_alpha');
+  const [batchEsp32Download] = await Promise.all([
+    page.waitForEvent('download'),
+    converter.getByRole('button', { name: '下載 ESP32 Batch Alpha' }).click(),
+  ]);
+  expect(batchEsp32Download.suggestedFilename()).toBe('custom_alpha.txt');
+
   await converter.getByRole('button', { name: '載入', exact: true }).first().click();
   await expect(converter.getByText('已載入：Batch Alpha')).toBeVisible();
+
+  // Verify independent export filename, 3-format previews, and ESP32 boot.txt shortcut
+  const exportHub = page.locator('#export-hub');
+  const exportNameInput = exportHub.getByLabel('自訂匯出檔名');
+  await exportNameInput.fill('my_stage_song');
+
+  const previewStrip = exportHub.locator('[aria-label="三格式匯出檔名預覽"]');
+  await expect(previewStrip).toContainText('MIDI：my_stage_song.mid');
+  await expect(previewStrip).toContainText('ESP32：my_stage_song.txt');
+  await expect(previewStrip).toContainText('JSON：my_stage_song.json');
+
+  const [midiDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    exportHub.getByRole('button', { name: /匯出 MIDI（my_stage_song\.mid）/ }).click(),
+  ]);
+  expect(midiDownload.suggestedFilename()).toBe('my_stage_song.mid');
+
+  const [jsonDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    exportHub.getByRole('button', { name: /下載 JSON 譜面備份（my_stage_song\.json）/ }).click(),
+  ]);
+  expect(jsonDownload.suggestedFilename()).toBe('my_stage_song.json');
+
+  // Toggle ESP32 boot.txt shortcut and verify download filename
+  await exportHub.getByRole('button', { name: '設為開機音效 boot.txt' }).click();
+  await expect(previewStrip).toContainText('ESP32：boot.txt');
+  await expect(previewStrip).toContainText('MIDI：my_stage_song.mid');
+
+  const [bootDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    exportHub.getByRole('button', { name: /匯出 ESP32 譜面（boot\.txt）/ }).click(),
+  ]);
+  expect(bootDownload.suggestedFilename()).toBe('boot.txt');
 });

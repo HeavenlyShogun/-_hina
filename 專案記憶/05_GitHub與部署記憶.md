@@ -1,6 +1,6 @@
 # 05｜建置流程、雙軌部署與測試驗證矩陣
 
-最後更新：2026-12-12
+最後更新：2026-12-14
 
 本檔說明本機開發、Firebase Hosting 與 GitHub Pages 雙軌建置方式、環境變數、安全標頭以及自動化驗證腳本。
 
@@ -54,5 +54,5 @@ VITE_FIREBASE_APPCHECK_SITE_KEY=這裡貼你的金鑰
 
 ### 2. 靜態檢查、曲庫稽核與 E2E
 - `npm run lint`：執行 `eslint src && npm run test:unit`（ESLint 0 錯誤 ＋ 107/107 單元測試通過）。
-- `npm run verify:scores`：獨立驗證全部 47 首內建譜面的健康狀態與可播放性。
-- `npm run test:e2e`：Playwright 瀏覽器測試（位於 `tests/e2e/`，包含三大工作區、批次轉檔、無障礙動態偏好與 1440／1024／768／390px 響應式回歸）。
+- `npm run verify:scores`：獨立驗證全部 55 份譜面（47 首內建曲庫＋5 份 MIDI 測試檔＋3 份 ESP32 `.txt`）的健康狀態與可播放性（0 失敗、0 警告）。
+- `npm run test:e2e`：Playwright 瀏覽器測試（位於 `tests/e2e/`，共 12 項全數通過，涵蓋三大工作區、批次轉檔與逐首改檔名、獨立匯出檔名與 ESP32 `boot.txt` 快捷下載、音訊播放與節奏鎖定、無障礙動態偏好與 1440／1024／768／390px 響應式回歸）。

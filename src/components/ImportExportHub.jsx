@@ -10,6 +10,7 @@ import {
   Layers,
   Music2,
   Play,
+  RotateCcw,
   SlidersHorizontal,
   Square,
   Trash2,
@@ -81,6 +82,7 @@ function sanitizeExportStem(title, fallback = 'score') {
     .filter((ch) => ch.charCodeAt(0) >= 32)
     .join('');
   const cleaned = withoutControls
+    .replace(/\.(mid|midi|json|txt)$/iu, '')
     .replace(/[<>:"/\\|?*]+/g, '_')
     .replace(/\s+/g, '_')
     .replace(/^_+|_+$/g, '');
@@ -134,7 +136,6 @@ function createBatchItemId(name) {
 const ImportExportHub = memo(({
   score,
   scoreTitle,
-  setScoreTitle,
   bpm,
   timeSigNum,
   timeSigDen,
@@ -169,6 +170,9 @@ const ImportExportHub = memo(({
   const [batchProgress, setBatchProgress] = useState(null);
   const [batchErrors, setBatchErrors] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
+  const [batchCustomNames, setBatchCustomNames] = useState({});
+  const [customExportDraft, setCustomExportDraft] = useState(null);
+  const [esp32BootOverride, setEsp32BootOverride] = useState(null);
   const [pendingLargeFilePrompt, setPendingLargeFilePrompt] = useState(null);
   const [lastImportedSummary, setLastImportedSummary] = useState(null);
 
@@ -180,9 +184,35 @@ const ImportExportHub = memo(({
     keyLabel: formatKeySummary(audioConfig?.globalKeyOffset),
   }), [audioConfig?.globalKeyOffset, score]);
 
-  const esp32FilenamePreview = useMemo(
-    () => buildEsp32SongFilename(scoreTitle || score?.meta?.displayTitle || score?.meta?.title, 'song'),
+  const defaultExportBaseName = useMemo(
+    () => String(scoreTitle || score?.meta?.displayTitle || score?.meta?.title || '').trim(),
     [score?.meta?.displayTitle, score?.meta?.title, scoreTitle],
+  );
+
+  const isCustomExportName = customExportDraft !== null
+    && customExportDraft.baseTitle === defaultExportBaseName;
+  const exportFilenameInput = isCustomExportName
+    ? customExportDraft.value
+    : defaultExportBaseName;
+  const esp32AsBoot = esp32BootOverride !== null
+    && esp32BootOverride.baseTitle === defaultExportBaseName
+    ? esp32BootOverride.enabled
+    : false;
+
+  const effectiveExportStem = useMemo(
+    () => sanitizeExportStem(exportFilenameInput || defaultExportBaseName, 'score'),
+    [defaultExportBaseName, exportFilenameInput],
+  );
+
+  const midiFilenamePreview = `${effectiveExportStem}.mid`;
+  const jsonFilenamePreview = `${effectiveExportStem}.json`;
+  const esp32FilenamePreview = useMemo(
+    () => (
+      esp32AsBoot
+        ? 'boot.txt'
+        : buildEsp32SongFilename(exportFilenameInput || defaultExportBaseName, 'song')
+    ),
+    [defaultExportBaseName, esp32AsBoot, exportFilenameInput],
   );
 
   const normalizedResults = useMemo(() => (
@@ -633,21 +663,43 @@ const ImportExportHub = memo(({
     setSelectedIds(normalizedResults.map((item) => item._batchKey));
   }, [allSelected, normalizedResults]);
 
+  const handleRenameBatchItem = useCallback((batchKey, value) => {
+    setBatchCustomNames((prev) => ({
+      ...prev,
+      [batchKey]: value,
+    }));
+  }, []);
+
+  const resolveBatchItemExportName = useCallback((result) => {
+    const customName = batchCustomNames[result?._batchKey];
+    if (typeof customName === 'string' && customName.trim()) {
+      return customName.trim();
+    }
+    return result?.title
+      || result?.payload?.meta?.displayTitle
+      || result?.payload?.meta?.title
+      || result?.file?.name
+      || 'score';
+  }, [batchCustomNames]);
+
   const handleExportSingleConverted = useCallback((result, format) => {
-    if (!result?.payload) return false;
+    if (!result?.payload) return null;
+    const exportName = resolveBatchItemExportName(result);
     const title = result.title || result.payload?.meta?.displayTitle || result.payload?.meta?.title || result.file?.name || 'score';
-    const stem = sanitizeExportStem(title, 'score');
+    const stem = sanitizeExportStem(exportName, 'score');
     const itemBpm = Number(result.bpm ?? result.payload?.transport?.bpm ?? bpm) || 90;
     const itemNum = Number(result.payload?.transport?.timeSigNum ?? timeSigNum) || 4;
     const itemDen = Number(result.payload?.transport?.timeSigDen ?? timeSigDen) || 4;
 
     if (format === 'json') {
+      const filename = `${stem}.json`;
       const jsonBlob = new Blob([JSON.stringify(result.payload, null, 2)], { type: 'application/json;charset=utf-8' });
-      triggerBlobDownload(jsonBlob, `${stem}.json`);
-      return true;
+      triggerBlobDownload(jsonBlob, filename);
+      return filename;
     }
 
     if (format === 'midi') {
+      const filename = `${stem}.mid`;
       const bytes = scoreJsonToMidiBytes(result.payload, {
         title,
         bpm: itemBpm,
@@ -655,11 +707,12 @@ const ImportExportHub = memo(({
         timeSigDen: itemDen,
       });
       const midiBlob = new Blob([bytes], { type: 'audio/midi' });
-      triggerBlobDownload(midiBlob, `${stem}.mid`);
-      return true;
+      triggerBlobDownload(midiBlob, filename);
+      return filename;
     }
 
     if (format === 'esp32') {
+      const filename = buildEsp32SongFilename(exportName, stem);
       downloadEsp32SongTxt(result.payload, {
         title,
         bpm: itemBpm,
@@ -670,13 +723,13 @@ const ImportExportHub = memo(({
         polyphonic: esp32Polyphonic,
         includePercussion: esp32IncludePercussion,
         snapToLyre21: false,
-        filename: buildEsp32SongFilename(title, stem),
+        filename,
       });
-      return true;
+      return filename;
     }
 
-    return false;
-  }, [accidentals, audioConfig?.globalKeyOffset, bpm, esp32IncludePercussion, esp32Polyphonic, timeSigDen, timeSigNum]);
+    return null;
+  }, [accidentals, audioConfig?.globalKeyOffset, bpm, esp32IncludePercussion, esp32Polyphonic, resolveBatchItemExportName, timeSigDen, timeSigNum]);
 
   const handleBatchExport = useCallback(async (format) => {
     if (!selectedItems.length || isBatchExporting) return;
@@ -711,11 +764,18 @@ const ImportExportHub = memo(({
   const handleRemoveResult = useCallback((index, batchKey) => {
     onConvertedResultsChange?.((prev) => prev.filter((_, idx) => idx !== index));
     setSelectedIds((prev) => prev.filter((id) => id !== batchKey));
+    setBatchCustomNames((prev) => {
+      if (!(batchKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[batchKey];
+      return next;
+    });
   }, [onConvertedResultsChange]);
 
   const handleClearBatch = useCallback(() => {
     onConvertedResultsChange?.([]);
     setSelectedIds([]);
+    setBatchCustomNames({});
     setBatchErrors([]);
     showToast?.('已清空批量轉換清單', 'success');
   }, [onConvertedResultsChange, showToast]);
@@ -1112,76 +1172,97 @@ const ImportExportHub = memo(({
                 {normalizedResults.map((result, index) => {
                   const title = result.title || result.payload?.meta?.title || result.file?.name;
                   const checked = effectiveSelectedSet.has(result._batchKey);
+                  const currentItemExportName = batchCustomNames[result._batchKey] ?? title;
+                  const itemStem = sanitizeExportStem(currentItemExportName || title, 'score');
+                  const itemEsp32Filename = buildEsp32SongFilename(currentItemExportName || title, itemStem);
                   return (
                     <div
                       key={result._batchKey}
-                      className={`flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 transition-colors ${
+                      className={`flex flex-col gap-2 px-3.5 py-2.5 transition-colors ${
                         checked ? 'bg-cyan-400/[0.06]' : 'hover:bg-white/[0.03]'
                       }`}
                     >
-                      <label className="flex min-h-[44px] min-w-0 flex-1 cursor-pointer items-center gap-3">
-                        <input
-                          type="checkbox"
-                          aria-label={`勾選 ${title}`}
-                          checked={checked}
-                          onChange={() => handleToggleSelectItem(result._batchKey)}
-                          className="h-4 w-4 shrink-0 rounded border-sky-300/40 bg-slate-950 accent-cyan-400"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate text-xs font-semibold text-slate-100">{title}</span>
-                            <span className="shrink-0 rounded-full border border-cyan-300/25 bg-cyan-400/10 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
-                              {result.sourceType || 'MIDI'}
-                            </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <label className="flex min-h-[44px] min-w-0 flex-1 cursor-pointer items-center gap-3">
+                          <input
+                            type="checkbox"
+                            aria-label={`勾選 ${title}`}
+                            checked={checked}
+                            onChange={() => handleToggleSelectItem(result._batchKey)}
+                            className="h-4 w-4 shrink-0 rounded border-sky-300/40 bg-slate-950 accent-cyan-400"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate text-xs font-semibold text-slate-100">{title}</span>
+                              <span className="shrink-0 rounded-full border border-cyan-300/25 bg-cyan-400/10 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                                {result.sourceType || 'MIDI'}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 truncate text-[11px] text-slate-400 tabular-nums">
+                              {formatBytes(result.file?.size)} · {result.bpm ?? bpm} BPM · {countScoreTracks(result.payload)} 軌 · {countScoreNotes(result.payload)} 音符
+                            </div>
                           </div>
-                          <div className="mt-0.5 truncate text-[11px] text-slate-400 tabular-nums">
-                            {formatBytes(result.file?.size)} · {result.bpm ?? bpm} BPM · {countScoreTracks(result.payload)} 軌 · {countScoreNotes(result.payload)} 音符
-                          </div>
+                        </label>
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleApplyResult(result)}
+                            className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25"
+                            title="載入並取代目前譜面"
+                          >
+                            <Wand2 size={13} />
+                            <span>載入</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const exported = handleExportSingleConverted(result, 'midi');
+                              showToast?.(`已下載 ${exported || `${itemStem}.mid`}`, 'success');
+                            }}
+                            aria-label={`下載 MIDI ${title}`}
+                            className="inline-flex min-h-10 items-center rounded-xl border border-sky-400/25 bg-sky-500/10 px-2.5 text-[11px] font-bold text-sky-200 hover:bg-sky-500/20"
+                            title={`匯出此曲為 ${itemStem}.mid`}
+                          >
+                            MID
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const exported = handleExportSingleConverted(result, 'esp32');
+                              showToast?.(`已下載 ${exported || itemEsp32Filename}`, 'success');
+                            }}
+                            aria-label={`下載 ESP32 ${title}`}
+                            className="inline-flex min-h-10 items-center rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-2.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/20"
+                            title={`匯出此曲為 ${itemEsp32Filename}`}
+                          >
+                            ESP32
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveResult(index, result._batchKey)}
+                            aria-label={`移除 ${title}`}
+                            className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-500/15 hover:text-rose-200"
+                            title="移除"
+                          >
+                            <Trash2 size={14} />
+                          </button>
                         </div>
-                      </label>
-                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleApplyResult(result)}
-                          className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25"
-                          title="載入並取代目前譜面"
-                        >
-                          <Wand2 size={13} />
-                          <span>載入</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handleExportSingleConverted(result, 'midi');
-                            showToast?.(`已下載 ${title} (.mid)`, 'success');
-                          }}
-                          aria-label={`下載 MIDI ${title}`}
-                          className="inline-flex min-h-10 items-center rounded-xl border border-sky-400/25 bg-sky-500/10 px-2.5 text-[11px] font-bold text-sky-200 hover:bg-sky-500/20"
-                          title="匯出此曲為 MIDI (.mid)"
-                        >
-                          MID
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handleExportSingleConverted(result, 'esp32');
-                            showToast?.(`已下載 ${title} (ESP32 .txt)`, 'success');
-                          }}
-                          aria-label={`下載 ESP32 ${title}`}
-                          className="inline-flex min-h-10 items-center rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-2.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/20"
-                          title="匯出此曲為 ESP32 (.txt)"
-                        >
-                          ESP32
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveResult(index, result._batchKey)}
-                          aria-label={`移除 ${title}`}
-                          className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-500/15 hover:text-rose-200"
-                          title="移除"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 pl-7">
+                        <span className="shrink-0 text-[10px] font-semibold text-slate-400">
+                          匯出檔名
+                        </span>
+                        <input
+                          type="text"
+                          aria-label={`匯出檔名 ${title}`}
+                          value={currentItemExportName}
+                          onChange={(event) => handleRenameBatchItem(result._batchKey, event.target.value)}
+                          placeholder="輸入自訂匯出檔名..."
+                          className="h-8 min-w-[140px] flex-1 rounded-lg border border-sky-300/20 bg-slate-950/80 px-2.5 font-mono text-[11px] text-cyan-100 outline-none transition-colors focus:border-cyan-300"
+                        />
+                        <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                          {itemStem}.mid · {itemEsp32Filename}
+                        </span>
                       </div>
                     </div>
                   );
@@ -1208,16 +1289,43 @@ const ImportExportHub = memo(({
           </div>
 
           <div className="space-y-3">
-            <label className="block">
-              <span className="text-xs font-semibold text-slate-300">匯出曲目名稱</span>
+            <div className="block">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="export-custom-filename" className="text-xs font-semibold text-slate-300">
+                  自訂匯出檔名（免填副檔名，不更動目前演奏台曲名）
+                </label>
+                {isCustomExportName ? (
+                  <button
+                    type="button"
+                    onClick={() => setCustomExportDraft(null)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-300/25 bg-slate-950/75 px-2 py-1 text-[11px] font-semibold text-cyan-200 transition-colors hover:border-cyan-300/50 hover:text-cyan-100"
+                  >
+                    <RotateCcw size={11} />
+                    <span>重設為原曲名</span>
+                  </button>
+                ) : null}
+              </div>
               <input
+                id="export-custom-filename"
                 type="text"
-                value={scoreTitle}
-                onChange={(event) => setScoreTitle?.(event.target.value)}
-                placeholder="輸入譜面名稱..."
+                aria-label="自訂匯出檔名"
+                value={exportFilenameInput}
+                onChange={(event) => setCustomExportDraft({
+                  baseTitle: defaultExportBaseName,
+                  value: event.target.value,
+                })}
+                placeholder="輸入自訂匯出檔名..."
                 className="mt-1.5 h-11 w-full rounded-xl border border-sky-300/20 bg-[#040d21]/85 px-3.5 text-sm font-semibold text-slate-100 outline-none transition-colors focus:border-cyan-300"
               />
-            </label>
+              <div
+                aria-label="三格式匯出檔名預覽"
+                className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-sky-300/12 bg-slate-950/60 px-3 py-2 font-mono text-[11px] text-slate-300"
+              >
+                <span className="truncate text-cyan-200">MIDI：{midiFilenamePreview}</span>
+                <span className="truncate text-emerald-200">ESP32：{esp32FilenamePreview}</span>
+                <span className="truncate text-indigo-200">JSON：{jsonFilenamePreview}</span>
+              </div>
+            </div>
 
             <dl className="grid grid-cols-2 divide-x divide-y divide-slate-800 overflow-hidden rounded-xl border border-sky-300/15 bg-[#040d21]/60 text-xs tabular-nums">
               <div className="px-3.5 py-2.5">
@@ -1244,15 +1352,15 @@ const ImportExportHub = memo(({
           <div className="grid gap-3">
             <button
               type="button"
-              onClick={() => onExport?.('midi')}
+              onClick={() => onExport?.('midi', { filename: midiFilenamePreview })}
               className="group flex min-h-[68px] w-full items-center justify-between gap-4 rounded-2xl border border-cyan-400/45 bg-cyan-500/12 px-5 py-4 text-left transition-colors hover:bg-cyan-500/22 active:scale-[0.99]"
             >
-              <div className="flex items-center gap-3.5">
+              <div className="flex min-w-0 items-center gap-3.5">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-500/20 text-cyan-200">
                   <Music2 size={20} />
                 </div>
-                <div>
-                  <div className="text-sm font-bold text-slate-50">匯出 MIDI（.mid）</div>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-slate-50">匯出 MIDI（{midiFilenamePreview}）</div>
                   <div className="mt-0.5 text-xs text-slate-300">
                     標準多軌 MIDI 檔案，完整保留速度、音高與音軌資訊
                   </div>
@@ -1267,9 +1375,26 @@ const ImportExportHub = memo(({
                   <Cpu size={15} className="text-emerald-300" />
                   <span>ESP32 SD 卡匯出格式</span>
                 </div>
-                <span className="font-mono text-[11px] text-emerald-200/80">
-                  {esp32FilenamePreview}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={esp32AsBoot}
+                    onClick={() => setEsp32BootOverride({
+                      baseTitle: defaultExportBaseName,
+                      enabled: !esp32AsBoot,
+                    })}
+                    className={`inline-flex min-h-8 items-center rounded-lg border px-2.5 text-[11px] font-bold transition-colors ${
+                      esp32AsBoot
+                        ? 'border-amber-300/60 bg-amber-400/20 text-amber-100'
+                        : 'border-emerald-400/35 bg-slate-950/70 text-emerald-200 hover:border-emerald-300/60'
+                    }`}
+                  >
+                    {esp32AsBoot ? '開機音效：boot.txt（點此還原）' : '設為開機音效 boot.txt'}
+                  </button>
+                  <span className="font-mono text-[11px] text-emerald-200/85">
+                    {esp32FilenamePreview}
+                  </span>
+                </div>
               </div>
 
               <div className="mb-3 grid grid-cols-2 gap-1.5 rounded-xl border border-slate-800 bg-slate-950/75 p-1" role="group" aria-label="ESP32 輸出模式">
@@ -1319,8 +1444,8 @@ const ImportExportHub = memo(({
                 })}
                 className="group flex min-h-[60px] w-full items-center justify-between gap-4 rounded-xl border border-emerald-400/50 bg-emerald-500/20 px-4 py-3 text-left transition-colors hover:bg-emerald-500/30 active:scale-[0.99]"
               >
-                <div>
-                  <div className="text-sm font-bold text-slate-50">
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-slate-50">
                     匯出 ESP32 譜面（{esp32FilenamePreview}）
                   </div>
                   <div className="mt-0.5 text-xs text-emerald-100/80">
@@ -1340,11 +1465,11 @@ const ImportExportHub = memo(({
             </div>
             <button
               type="button"
-              onClick={() => onExport?.('json')}
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-sky-300/20 bg-[#040d21]/80 px-4 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-300/45 hover:bg-slate-900"
+              onClick={() => onExport?.('json', { filename: jsonFilenamePreview })}
+              className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-xl border border-sky-300/20 bg-[#040d21]/80 px-4 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-300/45 hover:bg-slate-900"
             >
-              <FileJson size={15} className="text-cyan-300" />
-              <span>下載 JSON 譜面備份</span>
+              <FileJson size={15} className="shrink-0 text-cyan-300" />
+              <span className="truncate">下載 JSON 譜面備份（{jsonFilenamePreview}）</span>
             </button>
           </div>
         </div>
